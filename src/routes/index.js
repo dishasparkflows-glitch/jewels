@@ -49,7 +49,7 @@ const productGroupRoutes = require('../modules/productGroup/productGroup.routes'
 const currencyRoutes = require('../modules/currency/currency.routes');
 const themeRoutes = require('../modules/theme/theme.routes');
 const analyticsRoutes = require('../modules/analytics/analytics.routes');
-const staticPageRoutes = require('../modules/staticPage/staticPage.routes');
+const contentPageRoutes = require('../modules/contentPage/contentPage.routes');
 const storeRoutes = require('../modules/store/store.routes');
 const commonRoutes = require('../modules/common/common.routes');
 const galleryRoutes = require('../modules/gallery/gallery.routes');
@@ -127,7 +127,7 @@ router.use('/themes', themeRoutes);
 router.use('/gallery', galleryRoutes);
 router.use('/dashboard', dashboardRoutes);
 router.use('/analytics', analyticsRoutes);
-router.use('/static-pages', staticPageRoutes);
+router.use('/content-pages', contentPageRoutes);
 router.use('/stores', storeRoutes);
 router.use('/common', commonRoutes);
 router.use('/owners', ownerRoutes);

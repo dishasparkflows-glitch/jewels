@@ -106,11 +106,13 @@ async function verify() {
   const igTotal = await db.collection('instagram_posts').countDocuments();
   const igWithIsActive = await db.collection('instagram_posts').countDocuments({ isActive: { $exists: true } });
   const igInvalidStatus = await db.collection('instagram_posts').countDocuments({ status: { $nin: ['draft', 'approved'] } });
+  const catWithSubTypes = await db.collection('categories').countDocuments({ subTypes: { $exists: true } });
   console.log('Total filters in TO_DB:', filtersCount);
   console.log('Total settings in TO_DB:', settingsCount);
   console.log('Total top_announcements in TO_DB:', announcementsCount);
   console.log('Total modules in TO_DB:', modulesCount);
   console.log(`Instagram posts: ${igTotal} | remaining isActive: ${igWithIsActive} | invalid status: ${igInvalidStatus}`);
+  console.log('Categories with subTypes remaining:', catWithSubTypes);
 
   await conn.close();
 }

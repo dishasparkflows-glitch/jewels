@@ -305,10 +305,10 @@ const SYSTEM_MODULES = [
   },
   {
     id: 'static-pages',
-    title: 'Static Pages',
+    title: 'Content Pages',
     group: 'Content & Social',
     path: '/static-pages',
-    apiPrefixes: ['/static-pages'],
+    apiPrefixes: ['/content-pages'],
   },
 
   // ─── Business Ops ────────────────────────────────────

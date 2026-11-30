@@ -3,23 +3,12 @@ const catchAsync = require('../../utils/catchAsync');
 const ApiResponse = require('../../utils/ApiResponse');
 const redisClient = require('../../utils/redisClient');
 const { CACHE_TTL } = require('../../config/constants');
-const Setting = require('../setting/setting.model');
-
-async function bumpStorefrontRevision() {
-  try {
-    await Setting.updateOne(
-      { 'meta.deletedAt': null },
-      { $inc: { revision: 1 } }
-    );
-  } catch (_) {}
-}
 
 class CategoryController {
   // ------------------------------- create category ----------------------------
   create = catchAsync(async (req, res) => {
     const item = await categoryService.create(req.body);
     await redisClient.deleteByPattern('categories:*');
-    await bumpStorefrontRevision();
     ApiResponse.created(res, null, 'Category created successfully');
   });
 
@@ -57,7 +46,6 @@ class CategoryController {
   update = catchAsync(async (req, res) => {
     const item = await categoryService.update(req.params.id, req.body);
     await redisClient.deleteByPattern('categories:*');
-    await bumpStorefrontRevision();
     ApiResponse.success(res, null, 'Category updated successfully');
   });
 
@@ -65,7 +53,6 @@ class CategoryController {
   delete = catchAsync(async (req, res) => {
     const result = await categoryService.delete(req.params.id);
     await redisClient.deleteByPattern('categories:*');
-    await bumpStorefrontRevision();
     ApiResponse.success(res, null, result.message);
   });
 }

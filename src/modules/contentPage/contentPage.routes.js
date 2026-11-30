@@ -1,45 +1,45 @@
 const express = require('express');
 const router = express.Router();
-const staticPageController = require('./staticPage.controller');
+const contentPageController = require('./contentPage.controller');
 const { authenticate, authorize } = require('../../middleware/auth.middleware');
 const { ROLES } = require('../../config/constants');
 
 // Public storefront endpoints
-router.get('/slug/:slug', staticPageController.getBySlug);
-router.get('/by-slug/:slug', staticPageController.getBySlug);
-router.get('/public', staticPageController.getAll);
+router.get('/slug/:slug', contentPageController.getBySlug);
+router.get('/by-slug/:slug', contentPageController.getBySlug);
+router.get('/public', contentPageController.getAll);
 
 // Read endpoints
-router.get('/', staticPageController.getAll);
-router.get('/:id', staticPageController.getOne);
+router.get('/', contentPageController.getAll);
+router.get('/:id', contentPageController.getOne);
 
 // Protected admin endpoints
 router.post(
   '/',
   authenticate,
   authorize(ROLES.SUPER_ADMIN, ROLES.ADMIN),
-  staticPageController.create
+  contentPageController.create
 );
 
 router.post(
   '/bulk-delete',
   authenticate,
   authorize(ROLES.SUPER_ADMIN, ROLES.ADMIN),
-  staticPageController.bulkDelete
+  contentPageController.bulkDelete
 );
 
 router.put(
   '/:id',
   authenticate,
   authorize(ROLES.SUPER_ADMIN, ROLES.ADMIN),
-  staticPageController.update
+  contentPageController.update
 );
 
 router.delete(
   '/:id',
   authenticate,
   authorize(ROLES.SUPER_ADMIN, ROLES.ADMIN),
-  staticPageController.delete
+  contentPageController.delete
 );
 
 module.exports = router;

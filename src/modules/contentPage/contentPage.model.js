@@ -9,7 +9,7 @@ const seoSchema = new mongoose.Schema(
   { _id: false }
 );
 
-const staticPageSchema = new mongoose.Schema(
+const contentPageSchema = new mongoose.Schema(
   {
     title: {
       type: String,
@@ -46,9 +46,10 @@ const staticPageSchema = new mongoose.Schema(
   },
   {
     versionKey: false,
+    collection: 'content_pages',
   }
 );
 
-const StaticPage = mongoose.model('StaticPage', staticPageSchema);
+const ContentPage = mongoose.model('ContentPage', contentPageSchema, 'content_pages');
 
-module.exports = StaticPage;
+module.exports = ContentPage;

@@ -1,7 +1,7 @@
-const StaticPage = require('./staticPage.model');
+const ContentPage = require('./contentPage.model');
 const ApiError = require('../../utils/ApiError');
 
-class StaticPageService {
+class ContentPageService {
   _normalizeSlug(slug, title) {
     const raw = slug || title || '';
     return raw
@@ -12,7 +12,7 @@ class StaticPageService {
       .replace(/^-+|-+$/g, '');
   }
 
-  // ------------------------------- get all static pages ----------------------------
+  // ------------------------------- get all content pages ----------------------------
   async getAll(query = {}) {
     const filter = {};
     if (query.search) {
@@ -28,22 +28,22 @@ class StaticPageService {
       filter.status = query.status;
     }
 
-    return await StaticPage.find(filter).sort({ order: 1, 'meta.updatedAt': -1 }).lean();
+    return await ContentPage.find(filter).sort({ order: 1, 'meta.updatedAt': -1 }).lean();
   }
 
-  // ------------------------------- get single static page ----------------------------
+  // ------------------------------- get single content page ----------------------------
   async getOne(id) {
-    const page = await StaticPage.findById(id).lean();
+    const page = await ContentPage.findById(id).lean();
     if (!page) {
-      throw new ApiError(404, 'Static page not found');
+      throw new ApiError(404, 'Content page not found');
     }
     return page;
   }
 
-  // ------------------------------- get static page by slug ----------------------------
+  // ------------------------------- get content page by slug ----------------------------
   async getBySlug(rawSlug) {
     const slug = this._normalizeSlug(rawSlug);
-    const page = await StaticPage.findOne({
+    const page = await ContentPage.findOne({
       slug,
       status: { $in: ['published', 'active'] },
     }).lean();
@@ -54,7 +54,7 @@ class StaticPageService {
     return page;
   }
 
-  // ------------------------------- create static page ----------------------------
+  // ------------------------------- create content page ----------------------------
   async create(data) {
     const payload = { ...data };
     payload.slug = this._normalizeSlug(payload.slug, payload.title);
@@ -64,19 +64,19 @@ class StaticPageService {
     }
 
     // Check slug uniqueness
-    const existing = await StaticPage.findOne({ slug: payload.slug });
+    const existing = await ContentPage.findOne({ slug: payload.slug });
     if (existing) {
       throw new ApiError(400, `A page with URL slug '/${payload.slug}' already exists`);
     }
 
-    return await StaticPage.create(payload);
+    return await ContentPage.create(payload);
   }
 
-  // ------------------------------- update static page ----------------------------
+  // ------------------------------- update content page ----------------------------
   async update(id, data) {
-    const page = await StaticPage.findById(id);
+    const page = await ContentPage.findById(id);
     if (!page) {
-      throw new ApiError(404, 'Static page not found');
+      throw new ApiError(404, 'Content page not found');
     }
 
     const payload = { ...data };
@@ -84,7 +84,7 @@ class StaticPageService {
       payload.slug = this._normalizeSlug(payload.slug, payload.title);
       // Check duplicate slug if slug changed
       if (payload.slug !== page.slug) {
-        const existing = await StaticPage.findOne({ slug: payload.slug, _id: { $ne: id } });
+        const existing = await ContentPage.findOne({ slug: payload.slug, _id: { $ne: id } });
         if (existing) {
           throw new ApiError(400, `A page with URL slug '/${payload.slug}' already exists`);
         }
@@ -96,29 +96,29 @@ class StaticPageService {
     return page;
   }
 
-    // ------------------------------- delete static page ----------------------------
+  // ------------------------------- delete content page ----------------------------
   async delete(id) {
-    const page = await StaticPage.findByIdAndDelete(id);
+    const page = await ContentPage.findByIdAndDelete(id);
     if (!page) {
-      throw new ApiError(404, 'Static page not found');
+      throw new ApiError(404, 'Content page not found');
     }
-    return { id, message: 'Static page deleted successfully' };
+    return { id, message: 'Content page deleted successfully' };
   }
 
-  // ------------------------------- bulk delete static pages ----------------------------
+  // ------------------------------- bulk delete content pages ----------------------------
   async bulkDelete(ids) {
     if (!Array.isArray(ids) || ids.length === 0) {
       throw new ApiError(400, 'Please provide an array of page IDs to delete');
     }
 
-    const result = await StaticPage.deleteMany({ _id: { $in: ids } });
+    const result = await ContentPage.deleteMany({ _id: { $in: ids } });
 
     return {
-      message: `${result.deletedCount} static page(s) deleted successfully`,
+      message: `${result.deletedCount} content page(s) deleted successfully`,
       deletedCount: result.deletedCount,
       ids,
     };
   }
 }
 
-module.exports = new StaticPageService();
+module.exports = new ContentPageService();

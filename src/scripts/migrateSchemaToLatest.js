@@ -387,15 +387,7 @@ const transformers = {
       const normSC = normalizeMediaObject(doc.sizeChart);
       doc.sizeChart = { url: normSC.url, key: normSC.key };
     }
-    if (Array.isArray(doc.subTypes)) {
-      doc.subTypes = doc.subTypes.map((st) => {
-        if (st && st.sizeChart && typeof st.sizeChart === 'object') {
-          const normSubSC = normalizeMediaObject(st.sizeChart);
-          return { ...st, sizeChart: { url: normSubSC.url, key: normSubSC.key } };
-        }
-        return st;
-      });
-    }
+    delete doc.subTypes;
     if (!doc.sizingConfig) {
       doc.sizingConfig = {
         isScalable: false,
@@ -406,7 +398,21 @@ const transformers = {
       };
     }
     if (doc.order === undefined) doc.order = 0;
-    if (!doc.promoBanners) doc.promoBanners = [];
+    const hasExistingPromoBanners = Array.isArray(doc.promoBanners) && doc.promoBanners.length > 0;
+    if (!hasExistingPromoBanners && Array.isArray(doc.images) && doc.images.length > 0) {
+      doc.promoBanners = doc.images.map((img, index) => ({
+        ...(img._id ? { _id: img._id } : {}),
+        title: (img.title || '').trim(),
+        image: {
+          url: img.url || '',
+          key: img.key || '',
+        },
+        order: index + 1,
+      }));
+      doc.images = [];
+    } else if (!Array.isArray(doc.promoBanners)) {
+      doc.promoBanners = [];
+    }
   },
 
   reviews: (doc) => {
@@ -1137,7 +1143,7 @@ Mode: **Cross-DB Migration (\`${info.fromDbName}\` [Read-Only] ➔ \`${info.toDb
    - **Zero** media files deleted. All Cloudflare R2 / CDN image URLs and keys are fully preserved.
 6. **Mapped vs Extra Field Handling**:
    - Legacy top-level fields mapped into nested/renamed model fields (e.g., \`title\`, \`sku\`, \`description\`, \`gstPercentage\`, \`baseMetalWeight\`, \`baseLabourCharge\`, \`certificateCharge\`, \`otherAmountPercentage\`, \`displayPrice\`, \`category\`, \`menuItem\`, \`size\`, \`metalColors\`, \`gender\`, \`position\`, \`user\`, \`rating\`, \`comment\`, \`images\`, etc.) are **removed from the top level**.
-   - Genuinely extra database fields missing from the latest Mongoose schemas (e.g., \`birthMonth\`, \`subTypes\`, \`densityFactor\`, \`purity\`, \`video\`, etc.) are retained at the top level (while \`featured\` and \`subType\` are explicitly skipped from \`products\`).
+   - Genuinely extra database fields missing from the latest Mongoose schemas (e.g., \`birthMonth\`, \`densityFactor\`, \`purity\`, \`video\`, etc.) are retained at the top level (while \`featured\` & \`subType\` are skipped from \`products\`, and \`subTypes\` is skipped from \`categories\`).
 7. **Product Slugs & Schema Mapping (${totalDocs} active source records migrated)**:
    - \`products\`: Set \`productType: "gold"\` & \`isOrnate: false\`; mapped \`status\` (\`active\` ➔ \`approved\`, \`inactive\` ➔ \`draft\`); converted \`promoBanner\` strings to MongoDB \`ObjectId\`; generated unique \`basicInfo.slug\` from \`title\`; mapped \`basicInfo\`, \`pricing\`, \`specifications\`, \`categoryIds\`, \`menuItemIds\`, \`sizeIds\`, \`metalColorIds\`, \`variants\`, stone rows (\`centerDiamondRows\`, \`sideDiamondRows\`, \`colorStoneRows\`, \`sideColorStoneRows\`), \`colorImages\`, and \`meta\`; removed mapped legacy fields plus \`featured\` and \`subType\` from top level and subdocuments.
 
@@ -1159,7 +1165,7 @@ Mode: **Cross-DB Migration (\`${info.fromDbName}\` [Read-Only] ➔ \`${info.toDb
         'Mapped `category`, `type`, `position`, `mediaType` to `display` & `image`; removed mapped top-level keys; moved audit to `meta`; removed `__v` & `isDeleted`; kept `video`.';
     } else if (r.collection === 'categories') {
       diffNotes =
-        'Generated `slug`; normalized `images`, `sizeChart`, and `subTypes[*].sizeChart` keys; set `sizingConfig`, `order`, `promoBanners`; moved audit to `meta`; removed `__v` & `isDeleted`.';
+        'Generated `slug`; normalized `images` & `sizeChart` keys; mapped `images` to `promoBanners`; set `sizingConfig`, `order`; removed `subTypes`; moved audit to `meta`; removed `__v` & `isDeleted`.';
     } else if (r.collection === 'reviews') {
       diffNotes =
         'Mapped `user`, `title`, `rating`, `comment`, `images` to `customer`, `review`, `image`; removed mapped top-level keys; moved audit to `meta`; removed `__v`.';

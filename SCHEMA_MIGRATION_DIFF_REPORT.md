@@ -1,6 +1,6 @@
 # Database Schema Migration & Differences Report
 
-Generated on: `2026-11-27T12:56:00.437Z`  
+Generated on: `2026-11-30T04:18:13.438Z`  
 Status: **DRY RUN (Preview Only)**  
 Mode: **Cross-DB Migration (`new-rare-dev` [Read-Only] ➔ `new-rare-live`)**  
 
@@ -21,8 +21,8 @@ Mode: **Cross-DB Migration (`new-rare-dev` [Read-Only] ➔ `new-rare-live`)**
    - **Zero** media files deleted. All Cloudflare R2 / CDN image URLs and keys are fully preserved.
 6. **Mapped vs Extra Field Handling**:
    - Legacy top-level fields mapped into nested/renamed model fields (e.g., `title`, `sku`, `description`, `gstPercentage`, `baseMetalWeight`, `baseLabourCharge`, `certificateCharge`, `otherAmountPercentage`, `displayPrice`, `category`, `menuItem`, `size`, `metalColors`, `gender`, `position`, `user`, `rating`, `comment`, `images`, etc.) are **removed from the top level**.
-   - Genuinely extra database fields missing from the latest Mongoose schemas (e.g., `birthMonth`, `subTypes`, `densityFactor`, `purity`, `video`, etc.) are retained at the top level (while `featured` and `subType` are explicitly skipped from `products`).
-7. **Product Slugs & Schema Mapping (994 active source records migrated)**:
+   - Genuinely extra database fields missing from the latest Mongoose schemas (e.g., `birthMonth`, `densityFactor`, `purity`, `video`, etc.) are retained at the top level (while `featured` & `subType` are skipped from `products`, and `subTypes` is skipped from `categories`).
+7. **Product Slugs & Schema Mapping (995 active source records migrated)**:
    - `products`: Set `productType: "gold"` & `isOrnate: false`; mapped `status` (`active` ➔ `approved`, `inactive` ➔ `draft`); converted `promoBanner` strings to MongoDB `ObjectId`; generated unique `basicInfo.slug` from `title`; mapped `basicInfo`, `pricing`, `specifications`, `categoryIds`, `menuItemIds`, `sizeIds`, `metalColorIds`, `variants`, stone rows (`centerDiamondRows`, `sideDiamondRows`, `colorStoneRows`, `sideColorStoneRows`), `colorImages`, and `meta`; removed mapped legacy fields plus `featured` and `subType` from top level and subdocuments.
 
 ---
@@ -33,11 +33,11 @@ Mode: **Cross-DB Migration (`new-rare-dev` [Read-Only] ➔ `new-rare-live`)**
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | `banners` | 7 | 0 | 7 | 7 | 7 | 0 | Mapped `category`, `type`, `position`, `mediaType` to `display` & `image`; removed mapped top-level keys; moved audit to `meta`; removed `__v` & `isDeleted`; kept `video`. |
 | `birthstones` | 12 | 0 | 12 | 12 | 12 | 0 | Normalized `image.key`; set `order: 0`; moved `createdAt`/`updatedAt` to `meta` & removed top-level; removed `__v`. |
-| `categories` | 5 | 3 | 5 | 5 | 5 | 0 | Generated `slug`; normalized `images`, `sizeChart`, and `subTypes[*].sizeChart` keys; set `sizingConfig`, `order`, `promoBanners`; moved audit to `meta`; removed `__v` & `isDeleted`. |
+| `categories` | 5 | 3 | 5 | 5 | 5 | 0 | Generated `slug`; normalized `images` & `sizeChart` keys; set `sizingConfig`, `order`, `promoBanners`; removed `subTypes`; moved audit to `meta`; removed `__v` & `isDeleted`. |
 | `center_diamond_prices` | 62 | 0 | 62 | 62 | 62 | 0 | Moved top-level `createdAt`/`updatedAt`/`updatedBy` to `meta` & removed top-level; removed `__v`; preserved legacy fields. |
 | `coupons` | 1 | 0 | 1 | 1 | 1 | 0 | Copied & verified schema alignment; moved any top-level audit fields to `meta`; removed `__v`. |
 | `currencies` | 9 | 0 | 9 | 0 | 0 | 0 | Copied & verified schema alignment; moved any top-level audit fields to `meta`; removed `__v`. |
-| `custom_inquiries` | 1 | 0 | 0 | 1 | 1 | 0 | Mapped `name`/`email`/`phoneNumber*` to `customer` and `stoneType`/`jewelryType`/`metalType`/`budget`/`comments` to `requirements`; normalized `referenceImages`; removed mapped top-level keys; moved audit to `meta`; removed `__v`. |
+| `custom_inquiries` | 1 | 0 | 1 | 1 | 1 | 0 | Mapped `name`/`email`/`phoneNumber*` to `customer` and `stoneType`/`jewelryType`/`metalType`/`budget`/`comments` to `requirements`; normalized `referenceImages`; removed mapped top-level keys; moved audit to `meta`; removed `__v`. |
 | `diamond_clarities` | 6 | 0 | 6 | 6 | 6 | 0 | Normalized `image` structure; moved `createdAt`/`updatedAt` to `meta` & removed top-level; removed `__v`. |
 | `diamond_colors` | 4 | 0 | 4 | 4 | 4 | 0 | Normalized `image` structure; moved `createdAt`/`updatedAt` to `meta` & removed top-level; removed `__v`. |
 | `diamond_shapes` | 2 | 0 | 2 | 2 | 2 | 0 | Normalized `image` structure; moved `createdAt`/`updatedAt` to `meta` & removed top-level; removed `__v`. |
@@ -57,7 +57,7 @@ Mode: **Cross-DB Migration (`new-rare-dev` [Read-Only] ➔ `new-rare-live`)**
 | `users` | 4 | 0 | 4 | 0 | 0 | 0 | Ensured `ownerId: null` default; verified `meta`; removed `__v`. |
 | `vto_masters` | 4 | 0 | 4 | 0 | 0 | 0 | Copied & verified schema alignment; moved any top-level audit fields to `meta`; removed `__v`. |
 | `top_announcements` | 6 | 0 | 6 | 0 | 0 | 0 | Synced from `MASTER_DB` (`new-neirah`); verified `meta` & removed `__v` / `isDeleted`. |
-| `modules` | 47 | 0 | 47 | 0 | 0 | 0 | Synced from `MASTER_DB` (`new-neirah`); resolved any `slug` `_id` conflicts in `TO_DB`; verified `meta` & removed `__v`. |
+| `modules` | 48 | 0 | 48 | 0 | 0 | 1 | Synced from `MASTER_DB` (`new-neirah`); resolved any `slug` `_id` conflicts in `TO_DB`; verified `meta` & removed `__v`. |
 | `filters` | 10 | 0 | 10 | 0 | 0 | 0 | Synced from `MASTER_DB` (`new-neirah`); rebuilt `categoryConfigs` with `TO_DB` category `_id`s & `slug`s (preserving `priceRanges` & slug config matching). |
 | `settings` | 1 | 0 | 1 | 0 | 0 | 0 | Synced from `MASTER_DB` (`new-neirah`); normalized image keys, cleaned `trustBadges`, validated `currentThemeId` against `TO_DB.themes`, ensured `meta`. |
 

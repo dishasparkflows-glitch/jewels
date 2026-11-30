@@ -281,12 +281,6 @@ const settingSchema = new mongoose.Schema(
         default: [],
       },
     },
-
-    // Master cache/revision counter for storefront freshness checks
-    revision: {
-      type: Number,
-      default: 0,
-    },
   },
   {
     versionKey: false,

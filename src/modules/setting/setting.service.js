@@ -91,7 +91,6 @@ class SettingService {
     if (!settings) {
       settings = await Setting.create({
         ...data,
-        revision: 1,
       });
     } else {
       // Cleanly merge nested subdocuments without overwriting untouched sibling fields
@@ -162,7 +161,6 @@ class SettingService {
 
       // Top-level fields (logoImage, mobileLogoImage, certificateImage, loginModalImage, trustBadges, paymentProvider, currentThemeId)
       Object.assign(settings, data);
-      settings.revision = (settings.revision || 0) + 1;
       await settings.save();
     }
 

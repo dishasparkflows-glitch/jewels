@@ -851,7 +851,6 @@ class ThemeMediaMappingService {
         code: theme.code,
         status: theme.status,
       },
-      revision: updatedSettings?.revision || 1,
       summary: summary.summary,
       syncedMediaCount: syncResult.synced,
     };

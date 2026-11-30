@@ -3,16 +3,6 @@ const catchAsync = require('../../utils/catchAsync');
 const ApiResponse = require('../../utils/ApiResponse');
 const redisClient = require('../../utils/redisClient');
 const { CACHE_TTL } = require('../../config/constants');
-const Setting = require('../setting/setting.model');
-
-async function bumpStorefrontRevision() {
-  try {
-    await Setting.updateOne(
-      { 'meta.deletedAt': null },
-      { $inc: { revision: 1 } }
-    );
-  } catch (_) {}
-}
 
 class MenuItemController {
   // ------------------------------- create menu item ----------------------------
@@ -20,7 +10,6 @@ class MenuItemController {
     const item = await menuItemService.create(req.body);
     await redisClient.deleteByPattern('menu-items:*');
     await redisClient.deleteByPattern('categories:*');
-    await bumpStorefrontRevision();
     ApiResponse.created(res, null, 'Menu item created successfully');
   });
 
@@ -57,7 +46,6 @@ class MenuItemController {
     const item = await menuItemService.update(req.params.id, req.body);
     await redisClient.deleteByPattern('menu-items:*');
     await redisClient.deleteByPattern('categories:*');
-    await bumpStorefrontRevision();
     ApiResponse.success(res, null, 'Menu item updated successfully');
   });
 
@@ -67,7 +55,6 @@ class MenuItemController {
     const result = await menuItemService.reorder(items);
     await redisClient.deleteByPattern('menu-items:*');
     await redisClient.deleteByPattern('categories:*');
-    await bumpStorefrontRevision();
     ApiResponse.success(res, null, 'Menu items reordered successfully');
   });
 
@@ -77,7 +64,6 @@ class MenuItemController {
     const result = await menuItemService.delete(req.params.id);
     await redisClient.deleteByPattern('menu-items:*');
     await redisClient.deleteByPattern('categories:*');
-    await bumpStorefrontRevision();
     ApiResponse.success(res, null, result.message);
   });
 }

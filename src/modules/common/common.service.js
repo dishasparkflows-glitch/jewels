@@ -9,16 +9,7 @@ class CommonService {
    * settings, navigation, categories, banners, or themes change.
    */
   async bumpRevision() {
-    try {
-      const setting = await Setting.findOneAndUpdate(
-        { 'meta.deletedAt': null },
-        { $inc: { revision: 1 } },
-        { new: true }
-      );
-      return setting?.revision || 1;
-    } catch (_) {
-      return 1;
-    }
+    return 1;
   }
 
   /**
@@ -26,10 +17,11 @@ class CommonService {
    */
   async getRevision() {
     try {
-      const setting = await Setting.findOne({ 'meta.deletedAt': null }).select('revision updatedAt').lean();
+      const setting = await Setting.findOne({ 'meta.deletedAt': null }).select('meta.updatedAt').lean();
+      const updatedAt = setting?.meta?.updatedAt || new Date().toISOString();
       return {
-        revision: setting?.revision || 0,
-        updatedAt: setting?.updatedAt || new Date().toISOString(),
+        revision: setting?.meta?.updatedAt ? new Date(setting.meta.updatedAt).getTime() : 0,
+        updatedAt,
       };
     } catch (_) {
       return {
@@ -73,8 +65,6 @@ class CommonService {
     return {
       revision: masterRevision,
       settings: mergedSettings,
-      birthstones: mergedSettings.birthstones,
-      currency: mergedSettings.currency,
       topAnnouncement: common.topAnnouncement || { isEnabled: false, items: [] },
       navigation,
       websiteConfig,

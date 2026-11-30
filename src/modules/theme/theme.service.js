@@ -148,7 +148,6 @@ class ThemeService {
     }
     return {
       activeThemeId: setting?.currentThemeId || null,
-      revision: setting?.revision || 0,
     };
   }
 
@@ -217,7 +216,7 @@ class ThemeService {
     // Clear only references to this theme; preserve unrelated live/scheduled themes.
     await Setting.updateOne(
       { currentThemeId: theme._id },
-      { $set: { currentThemeId: null }, $inc: { revision: 1 } }
+      { $set: { currentThemeId: null } }
     );
     return { id: String(theme._id) };
   }
@@ -264,7 +263,7 @@ class ThemeService {
         } else {
           await Setting.updateOne(
             { 'meta.deletedAt': null },
-            { $set: { currentThemeId: null }, $inc: { revision: 1 } }
+            { $set: { currentThemeId: null } }
           );
           return { expiredThemeId: active._id };
         }

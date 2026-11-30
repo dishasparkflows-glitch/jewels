@@ -1,6 +1,8 @@
 const Setting = require('./setting.model');
-const ApiError = require('../../utils/ApiError');
 const topAnnouncementService = require('../topAnnouncement/topAnnouncement.service');
+
+const STOREFRONT_SETTING_FIELDS =
+  '-_id businessDetails logoImage mobileLogoImage certificateImage loginModalImage trustBadges themeColors socialProof socialMedia topAnnouncement birthstones currency otpSettings footerLinks';
 
 const normalizeFooterLinksColumn = (links = [], { activeOnly = false } = {}) =>
   (Array.isArray(links) ? links : [])
@@ -51,32 +53,37 @@ class SettingService {
     return setting;
   }
 
-  // ------------------------------- get common layout settings ----------------------------
-  async getCommonSettings() {
-    const [settingsRes, announcementRes] = await Promise.allSettled([
-      this.getSettings(),
+  // ------------------------------- get storefront setting lookup ----------------------------
+  async getLookup() {
+    const [settingRes, announcementRes] = await Promise.allSettled([
+      Setting.findOne({ 'meta.deletedAt': null })
+        .select(STOREFRONT_SETTING_FIELDS)
+        .lean(),
       topAnnouncementService.getPublic(),
     ]);
 
-    const settings = settingsRes.status === 'fulfilled' ? settingsRes.value : {};
-    const normalizedSettings = settings && typeof settings === 'object' && Object.keys(settings).length > 0
-      ? {
-          ...settings,
-          footerLinks: normalizeFooterLinksPayload(settings?.footerLinks || {}, {
-            activeOnly: true,
-            includeEmptyColumns: true,
-          }),
-        }
-      : settings;
+    const setting = settingRes.status === 'fulfilled' && settingRes.value ? settingRes.value : {};
+    const announcement = announcementRes.status === 'fulfilled' && announcementRes.value
+      ? announcementRes.value
+      : null;
 
     return {
-      settings: normalizedSettings,
-      topAnnouncement: announcementRes.status === 'fulfilled' ? announcementRes.value : { isEnabled: false, items: [] },
+      ...setting,
+      footerLinks: normalizeFooterLinksPayload(setting.footerLinks || {}, {
+        activeOnly: true,
+        includeEmptyColumns: true,
+      }),
       birthstones: {
-        showOnStorefront: normalizedSettings?.birthstones?.showOnStorefront === true,
+        showOnStorefront: setting.birthstones?.showOnStorefront === true,
       },
       currency: {
-        showOnStorefront: normalizedSettings?.currency?.showOnStorefront !== false,
+        showOnStorefront: setting.currency?.showOnStorefront !== false,
+      },
+      topAnnouncement: {
+        isEnabled: Boolean(announcement?.isEnabled ?? setting.topAnnouncement?.isEnabled),
+        autoplayInterval: announcement?.autoplayInterval ?? setting.topAnnouncement?.autoplayInterval ?? 4000,
+        displayDirection: announcement?.displayDirection ?? setting.topAnnouncement?.displayDirection ?? 'horizontal',
+        items: Array.isArray(announcement?.items) ? announcement.items : [],
       },
     };
   }
@@ -169,58 +176,6 @@ class SettingService {
       .lean();
 
     return updated;
-  }
-
-  // ------------------------------- create setting ----------------------------
-  async create(data) {
-    return await Setting.create(data);
-  }
-
-  // ------------------------------- get one setting ----------------------------
-  async getOne(id) {
-    const item = await Setting.findOne({ _id: id });
-    if (!item) {
-      throw new ApiError(404, 'Setting not found');
-    }
-    return item;
-  }
-
-  // ------------------------------- get setting lookup ----------------------------
-  async getLookup(queryParams = {}) {
-    const filter = { 'meta.deletedAt': null };
-    return await Setting.find(filter)
-      .select('_id businessDetails')
-      .lean();
-  }
-
-  // ------------------------------- update setting ----------------------------
-  async update(id, data) {
-    const item = await Setting.findOneAndUpdate(
-      { _id: id },
-      { $set: data },
-      { returnDocument: 'after', runValidators: true }
-    );
-
-    if (!item) {
-      throw new ApiError(404, 'Setting not found');
-    }
-
-    return item;
-  }
-
-  // ------------------------------- delete setting ----------------------------
-  async delete(id) {
-    const item = await Setting.findOneAndUpdate(
-      { _id: id },
-      { $set: { 'meta.deletedAt': new Date() } },
-      { returnDocument: 'after' }
-    );
-
-    if (!item) {
-      throw new ApiError(404, 'Setting not found');
-    }
-
-    return { message: 'Setting deleted successfully', id };
   }
 }
 

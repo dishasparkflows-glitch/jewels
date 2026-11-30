@@ -1,6 +1,9 @@
 const settingService = require('../setting/setting.service');
 const categoryService = require('../category/category.service');
 const themeService = require('../theme/theme.service');
+const instagramPostService = require('../instagramPost/instagramPost.service');
+const reviewService = require('../review/review.service');
+const currencyService = require('../currency/currency.service');
 const Setting = require('../setting/setting.model');
 
 class CommonService {
@@ -36,38 +39,37 @@ class CommonService {
    * Runs queries in parallel.
    */
   async getBootstrapData() {
-    const [commonRes, navRes, configRes] = await Promise.allSettled([
-      settingService.getCommonSettings(),
+    const [settingsRes, categoriesRes, configRes, instaRes, reviewRes, currencyRes] = await Promise.allSettled([
+      settingService.getLookup(),
       categoryService.getNavigation(),
       themeService.getPublicConfig(),
+      instagramPostService.getLookup(),
+      reviewService.getAll({ status: 'approved', limit: 4 }),
+      currencyService.getLookup(),
     ]);
 
-    const common = commonRes.status === 'fulfilled' ? commonRes.value : {};
-    const navigation = navRes.status === 'fulfilled' ? (navRes.value || []) : [];
+    const settings = settingsRes.status === 'fulfilled' && settingsRes.value ? settingsRes.value : {};
+    const categories = categoriesRes.status === 'fulfilled' ? (categoriesRes.value || []) : [];
     const websiteConfig = configRes.status === 'fulfilled' ? configRes.value : null;
+    const instagramPosts = instaRes.status === 'fulfilled' && Array.isArray(instaRes.value) ? instaRes.value : [];
+    const reviews = reviewRes.status === 'fulfilled' && Array.isArray(reviewRes.value?.items)
+      ? reviewRes.value.items
+      : [];
+    const currencies = currencyRes.status === 'fulfilled' && Array.isArray(currencyRes.value)
+      ? currencyRes.value
+      : [];
 
     const revisionDoc = await this.getRevision();
     const masterRevision = Math.max(revisionDoc.revision || 0, websiteConfig?.revision || 0);
 
-    const currencyShowOnStorefront =
-      (common.settings?.currency?.showOnStorefront ?? common.currency?.showOnStorefront) !== false;
-
-    const mergedSettings = {
-      ...(common.settings || {}),
-      birthstones: {
-        showOnStorefront: Boolean(common.settings?.birthstones?.showOnStorefront ?? common.birthstones?.showOnStorefront),
-      },
-      currency: {
-        showOnStorefront: currencyShowOnStorefront,
-      },
-    };
-
     return {
       revision: masterRevision,
-      settings: mergedSettings,
-      topAnnouncement: common.topAnnouncement || { isEnabled: false, items: [] },
-      navigation,
+      settings,
+      categories,
       websiteConfig,
+      instagramPosts,
+      reviews,
+      currencies,
     };
   }
 }

@@ -280,21 +280,6 @@ class ProductGroupService {
     }
   }
 
-  async recalculateAllRepresentatives() {
-    const activeGroups = await ProductGroup.find({
-      status: 'active',
-      'meta.deletedAt': null,
-    }).select('_id productIds primaryProductId');
-
-    let updated = 0;
-    for (const g of activeGroups) {
-      const repId = await this.recalculateGroupRepresentative(g._id);
-      if (repId) updated++;
-    }
-
-    return { totalGroups: activeGroups.length, updatedRepresentatives: updated };
-  }
-
   computeGroupSummary(group, products = []) {
     const list = Array.isArray(products) ? products : [];
     const nonDeleted = list.filter((p) => p && !p.meta?.deletedAt);
@@ -1453,63 +1438,6 @@ class ProductGroupService {
     };
   }
 
-  async bulkDraftGroups(groupIds = [], userId = null) {
-    if (!Array.isArray(groupIds) || groupIds.length === 0) {
-      throw new ApiError(400, 'Please select at least one group to move to draft');
-    }
-
-    const validGroupIds = groupIds.filter((id) => mongoose.isValidObjectId(id));
-    if (!validGroupIds.length) {
-      throw new ApiError(400, 'No valid group IDs provided');
-    }
-
-    const groups = await ProductGroup.find({
-      _id: { $in: validGroupIds },
-      'meta.deletedAt': null,
-    }).select('_id productIds groupName');
-
-    if (!groups.length) {
-      throw new ApiError(404, 'No matching product groups found');
-    }
-
-    const allProductIds = [];
-    groups.forEach((g) => {
-      if (Array.isArray(g.productIds)) {
-        g.productIds.forEach((pid) => {
-          if (pid) allProductIds.push(pid);
-        });
-      }
-    });
-
-    if (!allProductIds.length) {
-      throw new ApiError(400, 'No products found in the selected groups to move to draft');
-    }
-
-    const filter = {
-      _id: { $in: allProductIds },
-      'meta.deletedAt': null,
-      'ornate.isSold': { $ne: true },
-    };
-
-    const updateResult = await Product.updateMany(filter, {
-      $set: {
-        status: 'draft',
-        'meta.updatedBy': userId,
-        'meta.updatedAt': new Date(),
-      },
-    });
-
-    for (const g of groups) {
-      await this.recalculateGroupRepresentative(g._id);
-    }
-
-    return {
-      message: `Successfully moved ${updateResult.modifiedCount} product(s) across ${groups.length} group(s) to draft`,
-      draftedCount: updateResult.modifiedCount,
-      groupsCount: groups.length,
-    };
-  }
-
   async bulkApproveGroups(groupIds = [], userId = null) {
     if (!Array.isArray(groupIds) || groupIds.length === 0) {
       throw new ApiError(400, 'Please select at least one group to approve');
@@ -1811,73 +1739,18 @@ class ProductGroupService {
     });
 
     const now = new Date();
-
-    // Track per-product diffs for audit log
-    const auditChanges = [];
-    const updateWrites = [];
-
-    targets.forEach((target) => {
-      const fieldChanges = [];
-      validFields.forEach((f) => {
-        let beforeVal;
-        let afterVal;
-        if (f === 'gender') {
-          beforeVal = target.basicInfo?.gender || [];
-          afterVal = source.basicInfo?.gender || [];
-        } else if (f === 'description') {
-          beforeVal = target.basicInfo?.description || '';
-          afterVal = source.basicInfo?.description || '';
-        } else if (f === 'seo') {
-          beforeVal = target.seo || {};
-          afterVal = source.seo || {};
-        } else if (f === 'categoryIds') {
-          beforeVal = target.categoryIds || [];
-          afterVal = source.categoryIds || [];
-        } else if (f === 'colorImages' || f === 'images') {
-          beforeVal = target.colorImages || [];
-          afterVal = source.colorImages || [];
-        } else if (f === 'visibility') {
-          beforeVal = target.visibility || { web: true, app: true };
-          afterVal = source.visibility || { web: true, app: true };
-        } else if (f === 'productSpecifications') {
-          beforeVal = target.productSpecifications || [];
-          afterVal = source.productSpecifications || [];
-        } else if (f === 'descriptionSections') {
-          beforeVal = target.descriptionSections || [];
-          afterVal = source.descriptionSections || [];
-        } else if (f === 'title') {
-          beforeVal = target.basicInfo?.title || '';
-          afterVal = source.basicInfo?.title || '';
-        } else if (f === 'salePrice') {
-          beforeVal = target.pricing?.salePrice || 0;
-          afterVal = source.pricing?.salePrice || 0;
-        }
-
-        fieldChanges.push({ field: f, before: beforeVal, after: afterVal });
-      });
-
-      auditChanges.push({
-        productId: target._id,
-        productTag: target.ornate?.tagNo || '',
-        productSku: target.basicInfo?.sku || '',
-        productTitle: target.basicInfo?.title || '',
-        fieldChanges,
-        status: 'success',
-      });
-
-      updateWrites.push({
-        updateOne: {
-          filter: { _id: target._id },
-          update: {
-            $set: {
-              ...updatePayload,
-              'meta.updatedBy': userId,
-              'meta.updatedAt': now,
-            },
+    const updateWrites = targets.map((target) => ({
+      updateOne: {
+        filter: { _id: target._id },
+        update: {
+          $set: {
+            ...updatePayload,
+            'meta.updatedBy': userId,
+            'meta.updatedAt': now,
           },
         },
-      });
-    });
+      },
+    }));
 
     // 1. Commit product writes
     if (updateWrites.length > 0) {

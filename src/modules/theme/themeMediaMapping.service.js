@@ -90,14 +90,6 @@ function normalizeModule(rawModule) {
 }
 
 class ThemeMediaMappingService {
-  // ------------------------------- get supported modules ----------------------------
-  getSupportedModules() {
-    return Object.values(MODULES_CONFIG).map((cfg) => ({
-      key: cfg.key,
-      label: cfg.label,
-    }));
-  }
-
   // ------------------------------- get module records ----------------------------
   async getModuleRecords({ themeId, module = 'herobanner', page = 1, limit = 50 }) {
     if (!mongoose.isValidObjectId(themeId)) {
@@ -363,46 +355,6 @@ class ThemeMediaMappingService {
     };
   }
 
-  // ------------------------------- get theme mappings ----------------------------
-  async getThemeMappings({ themeId, module = null }) {
-    if (!mongoose.isValidObjectId(themeId)) {
-      throw new ApiError(400, 'Invalid Theme ID');
-    }
-
-    const filter = {
-      themeId,
-      status: 'active',
-    };
-
-    if (module && module !== 'all') {
-      const normModule = normalizeModule(module);
-      const modConfig = MODULES_CONFIG[normModule];
-      if (modConfig) {
-        const modRecordIds = await modConfig.model.distinct('_id', { ...modConfig.filter, 'meta.deletedAt': null });
-        filter.recordId = { $in: modRecordIds };
-      }
-    }
-
-    const mappings = await ThemeMediaMapping.find(filter)
-      .populate('galleryId')
-      .lean();
-
-    return mappings.map((m) => {
-      const gItem = m.galleryId;
-      const gId = gItem?._id || gItem;
-      return {
-        _id: m._id,
-        themeId: m.themeId,
-        recordId: m.recordId,
-        galleryId: gId,
-        status: m.status,
-        image: gItem?.image || null,
-        imageUrl: gItem?.image?.url || null,
-        imageKey: gItem?.image?.key || null,
-      };
-    });
-  }
-
   // ------------------------------- upsert theme mapping ----------------------------
   async upsertMapping({
     themeId,
@@ -483,102 +435,6 @@ class ThemeMediaMappingService {
         imageUrl: gAsset?.image?.url || null,
         imageKey: gAsset?.image?.key || null,
       },
-    };
-  }
-
-  // ------------------------------- delete theme mapping ----------------------------
-  async deleteMapping({ themeId, mappingId }) {
-    if (!mongoose.isValidObjectId(themeId) || !mongoose.isValidObjectId(mappingId)) {
-      throw new ApiError(400, 'Invalid Theme ID or Mapping ID');
-    }
-
-    const deleted = await ThemeMediaMapping.findOneAndDelete({
-      _id: mappingId,
-      themeId,
-    });
-
-    if (!deleted) {
-      throw new ApiError(404, 'Media mapping not found');
-    }
-
-    return {
-      message: 'Media mapping removed successfully. Original record and gallery asset remain intact.',
-      id: mappingId,
-    };
-  }
-
-  async bulkSaveMappings({ themeId, mappings = [] }) {
-    if (!mongoose.isValidObjectId(themeId)) throw new ApiError(400, 'Invalid Theme ID');
-    if (!Array.isArray(mappings) || mappings.length === 0) {
-      throw new ApiError(400, 'Mappings array cannot be empty');
-    }
-
-    const theme = await Theme.findOne({ _id: themeId, 'meta.deletedAt': null }).lean();
-    if (!theme) throw new ApiError(404, 'Theme not found');
-
-    const validGalleryIds = mappings
-      .map((m) => m.galleryId || m.mediaId)
-      .filter((id) => mongoose.isValidObjectId(id));
-
-    // Verify all media assets exist
-    const existingMedia = await Gallery.find({
-      _id: { $in: validGalleryIds },
-      'meta.deletedAt': null,
-    })
-      .select('_id')
-      .lean();
-    const existingMediaSet = new Set(existingMedia.map((m) => String(m._id)));
-
-    const ops = [];
-    const skipped = [];
-
-    mappings.forEach((m, idx) => {
-      const gId = m.galleryId || m.mediaId;
-      if (!mongoose.isValidObjectId(m.recordId) || !existingMediaSet.has(String(gId))) {
-        skipped.push({ index: idx, error: 'Invalid recordId or galleryId' });
-        return;
-      }
-
-      ops.push({
-        updateOne: {
-          filter: {
-            themeId,
-            recordId: m.recordId,
-          },
-          update: {
-            $set: {
-              galleryId: gId,
-              status: m.status || 'active',
-            },
-          },
-          upsert: true,
-        },
-      });
-    });
-
-    let bulkResult = { matchedCount: 0, modifiedCount: 0, upsertedCount: 0 };
-    if (ops.length > 0) {
-      bulkResult = await ThemeMediaMapping.bulkWrite(ops, { ordered: false });
-    }
-
-    // If this theme is currently active, immediately sync all mappings to records
-    try {
-      const activeTheme = await Theme.findOne({ status: 'active', 'meta.deletedAt': null }).select('_id').lean();
-      if (activeTheme && String(activeTheme._id) === String(themeId)) {
-        await this.syncThemeMappingsToRecords(themeId);
-      }
-    } catch (syncErr) {
-      console.warn('[bulkSaveMappings] Sync to records error:', syncErr.message);
-    }
-
-    return {
-      message: `Successfully processed ${ops.length} mapping(s).`,
-      matchedCount: bulkResult.matchedCount,
-      modifiedCount: bulkResult.modifiedCount,
-      upsertedCount: bulkResult.upsertedCount,
-      totalSubmitted: mappings.length,
-      skippedCount: skipped.length,
-      skipped,
     };
   }
 
@@ -811,10 +667,7 @@ class ThemeMediaMappingService {
     const summary = await this.getMappingSummary(themeId);
 
     // Atomic update of storefront settings
-    const previousActive = await Theme.findOne({ status: 'active', 'meta.deletedAt': null });
-    const prevId = previousActive ? previousActive._id : null;
-
-    const updatedSettings = await Setting.findOneAndUpdate(
+    await Setting.findOneAndUpdate(
       { 'meta.deletedAt': null },
       {
         $set: {

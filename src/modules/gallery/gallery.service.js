@@ -5,28 +5,10 @@ const Banner = require('../banner/banner.model');
 const { Theme } = require('../theme/theme.model');
 const ThemeMediaMapping = require('../theme/themeMediaMapping.model');
 const Featured = require('../featured/featured.model');
-const Category = require('../category/category.model');
 const ApiError = require('../../utils/ApiError');
 const { getPaginationMeta } = require('../../utils/pagination');
 
 class GalleryService {
-  // ------------------------------- get type label ----------------------------
-  _getTypeLabel(type) {
-    const map = {
-      herobanner: 'Hero Banner',
-      collectionbanner: 'Collection Banner',
-      categorybanner: 'Category Banner',
-      offerbanner: 'Offer Banner',
-      celebrate: 'Celebrate & Gifts',
-      mobileappbanner: 'Mobile App Banner',
-      bookappointbanner: 'Appointment Banner',
-      customizebanner: 'Custom Banner',
-      websitebanner: 'Website Banner',
-      asset: 'Media Library Asset',
-    };
-    return map[type] || 'Storefront Media';
-  }
-
   // ------------------------------- sync legacy media ----------------------------
   async syncLegacyMedia() {
     try {
@@ -204,7 +186,7 @@ class GalleryService {
   // ------------------------------- get themes lookup ----------------------------
   async getThemesLookup() {
     const themes = await Theme.find({ 'meta.deletedAt': null })
-      .select('_id name code status schedule')
+      .select('_id name code status')
       .sort({ status: 1, 'meta.createdAt': -1 })
       .lean();
 
@@ -564,7 +546,7 @@ class GalleryService {
             status: b.status,
           };
         }
-      } catch (e) {}
+      } catch {}
     }
 
     let linkedFeatured = null;
@@ -582,7 +564,7 @@ class GalleryService {
             status: f.status,
           };
         }
-      } catch (e) {}
+      } catch {}
     }
 
     return {
@@ -795,7 +777,7 @@ class GalleryService {
             recordId: oldRecordId,
             galleryId: item._id,
           });
-        } catch (e) {}
+        } catch {}
       }
     }
 
@@ -820,7 +802,7 @@ class GalleryService {
   }
 
   // ------------------------------- delete gallery item ----------------------------
-  async deleteItem(id, queryParams = {}, actorId = null) {
+  async deleteItem(id, _queryParams = {}, actorId = null) {
     if (!mongoose.isValidObjectId(id)) {
       throw new ApiError(400, 'Invalid gallery item ID');
     }

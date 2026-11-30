@@ -1,7 +1,6 @@
 const mongoose = require('mongoose');
 const { escapeRegex } = require('../../utils/string');
 const Banner = require('./banner.model');
-const Category = require('../category/category.model');
 const ApiError = require('../../utils/ApiError');
 const { getPagination, getPaginationMeta } = require('../../utils/pagination');
 
@@ -210,31 +209,9 @@ class BannerService {
   // ----------------------- get category display banner -----------------------
   async getCategoryDisplayBanner(categoryId = null, platform = 'web') {
     const now = new Date();
-    let resolvedCatId = categoryId;
-    let categoryDoc = null;
-    if (categoryId) {
-      if (mongoose.isValidObjectId(categoryId)) {
-        categoryDoc = await Category.findOne({ _id: categoryId }).lean();
-        if (categoryDoc) {
-          resolvedCatId = categoryDoc._id;
-        }
-      } else {
-        categoryDoc = await Category.findOne({
-          $or: [
-            { slug: String(categoryId).trim().toLowerCase() },
-            { name: new RegExp('^' + categoryId + '$', 'i') },
-          ],
-          'meta.deletedAt': null,
-        }).lean();
-        if (categoryDoc) {
-          resolvedCatId = categoryDoc._id;
-        }
-      }
-    }
+    const resolvedCatId = categoryId && mongoose.isValidObjectId(categoryId) ? categoryId : null;
     const selectedPlatform = ['web', 'mobile'].includes(platform) ? platform : 'web';
-    const platformCondition = selectedPlatform === 'web'
-      ? { $or: [{ 'display.platform': 'web' }, { 'display.platform': 'common' }, { 'display.platform': 'all' }, { 'display.platform': { $exists: false } }, { 'display.platform': null }] }
-      : { $or: [{ 'display.platform': selectedPlatform }, { 'display.platform': 'common' }, { 'display.platform': 'all' }, { 'display.platform': { $exists: false } }, { 'display.platform': null }] };
+    const platformCondition = { 'display.platform': { $in: [selectedPlatform, 'common', null] } };
 
     const baseOfferConds = [
       { status: 'active' },
@@ -288,74 +265,11 @@ class BannerService {
       }
     }
 
-    // 3. Fallback to category model's own banner image (if configured)
-    try {
-      if (!categoryDoc && resolvedCatId && mongoose.isValidObjectId(resolvedCatId)) {
-        categoryDoc = await Category.findOne({ _id: resolvedCatId }).lean();
-      }
-
-      if (categoryDoc) {
-        const bannerUrl =
-          categoryDoc.banner?.url ||
-          (typeof categoryDoc.banner === 'string' ? categoryDoc.banner : null) ||
-          (Array.isArray(categoryDoc.images) && categoryDoc.images[0]?.url);
-
-        if (bannerUrl) {
-          return {
-            banner: {
-              _id: `category-banner-${categoryDoc._id}`,
-              content: {
-                title: categoryDoc.name || 'Category Banner',
-                description: '',
-              },
-              image: {
-                url: bannerUrl,
-                key: categoryDoc.banner?.key || '',
-                mediaType: 'image',
-              },
-              display: {
-                type: 'categorybanner',
-                platform: selectedPlatform,
-                categoryId: {
-                  _id: categoryDoc._id,
-                  name: categoryDoc.name,
-                  slug: categoryDoc.slug,
-                },
-                order: 0,
-              },
-            },
-          };
-        }
-      }
-    } catch (catErr) {
-      console.warn('Failed to fetch category model banner fallback:', catErr.message);
-    }
-
-    // 4. Fallback to general category banner in Banner collection
-    const defaultCategoryBanner = await Banner.findOne({
-      $and: [
-        { status: 'active' },
-        { 'display.type': 'categorybanner' },
-        platformCondition,
-      ],
-    })
-      .select('-meta')
-      .populate('display.categoryId', 'name slug')
-      .sort({ 'display.order': 1, _id: -1 })
-      .lean();
-
-    if (defaultCategoryBanner) {
-      return {
-        banner: this._formatBanner(defaultCategoryBanner),
-      };
-    }
-
-    // 5. Fallback to general offer banner (if any active offer banner exists without specific category)
+    // 3. Fallback to general offer banner (if any active offer banner exists without specific category)
     const generalOffer = await Banner.findOne({
       $and: [
         ...baseOfferConds,
-        platformCondition,
-        { $or: [{ 'display.categoryId': null }, { 'display.categoryId': { $exists: false } }] },
+        { 'display.categoryId': null },
       ],
     })
       .select('-meta')

@@ -448,6 +448,36 @@ class ProductService {
     return filter;
   }
 
+  async _resolveCategoryFilter(categoryParam) {
+    if (!categoryParam) return null;
+    const catInputs = String(categoryParam)
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (!catInputs.length) return null;
+
+    const validIds = catInputs.filter((id) => mongoose.isValidObjectId(id));
+    const slugsOrNames = catInputs.filter((id) => !mongoose.isValidObjectId(id));
+
+    let resolvedIds = [...validIds];
+    if (slugsOrNames.length) {
+      const catDocs = await Category.find({
+        $or: [
+          { slug: { $in: slugsOrNames.map((s) => s.toLowerCase()) } },
+          { name: { $in: slugsOrNames.map((s) => new RegExp(`^${s}$`, 'i')) } },
+        ],
+        'meta.deletedAt': null,
+      }).distinct('_id');
+      resolvedIds = [...new Set([...resolvedIds, ...catDocs.map(String)])];
+    }
+
+    if (resolvedIds.length === 0) return { $in: [] };
+    const objectIds = resolvedIds.map((id) =>
+      mongoose.isValidObjectId(id) ? new mongoose.Types.ObjectId(id) : id
+    );
+    return objectIds.length === 1 ? objectIds[0] : { $in: objectIds };
+  }
+
   // ------------------------------- get all products ----------------------------
   async getAll(queryParams = {}, userId = null) {
     this.refreshCalculatedPrices({ background: true });
@@ -463,26 +493,9 @@ class ProductService {
     }
 
     if (queryParams.category) {
-      const catInputs = String(queryParams.category).split(',').map((s) => s.trim()).filter(Boolean);
-      const validIds = catInputs.filter((id) => mongoose.isValidObjectId(id));
-      const slugsOrNames = catInputs.filter((id) => !mongoose.isValidObjectId(id));
-
-      let resolvedCategoryIds = [...validIds];
-      if (slugsOrNames.length) {
-        const catDocs = await Category.find({
-          $or: [
-            { slug: { $in: slugsOrNames.map((s) => s.toLowerCase()) } },
-            { name: { $in: slugsOrNames.map((s) => new RegExp(`^${s}$`, 'i')) } },
-          ],
-          'meta.deletedAt': null,
-        }).distinct('_id');
-        resolvedCategoryIds = [...new Set([...resolvedCategoryIds, ...catDocs.map(String)])];
-      }
-
-      if (resolvedCategoryIds.length === 1) {
-        filter.categoryIds = resolvedCategoryIds[0];
-      } else if (resolvedCategoryIds.length > 1) {
-        filter.categoryIds = { $in: resolvedCategoryIds };
+      const catFilter = await this._resolveCategoryFilter(queryParams.category);
+      if (catFilter) {
+        filter.categoryIds = catFilter;
       }
     }
 
@@ -1193,6 +1206,18 @@ class ProductService {
     this.refreshCalculatedPrices({ background: true });
     const { page, limit, skip } = getPagination(queryParams);
     const filter = this._buildBaseListFilter(queryParams);
+    const countsFilter = this._buildBaseListFilter({
+      ...queryParams,
+      search: undefined,
+      q: undefined,
+    });
+
+    if (queryParams.category && queryParams.category !== 'all') {
+      const catFilter = await this._resolveCategoryFilter(queryParams.category);
+      if (catFilter) {
+        filter.categoryIds = catFilter;
+      }
+    }
 
     const selectFields = [
       '_id',
@@ -1228,7 +1253,7 @@ class ProductService {
       'createdAt',
     ].join(' ');
 
-    const [rawItems, total] = await Promise.all([
+    const [rawItems, total, totalProducts, categoryAgg] = await Promise.all([
       Product.find(filter)
         .select(selectFields)
         .populate('categoryIds', 'name slug type')
@@ -1237,11 +1262,28 @@ class ProductService {
         .limit(limit)
         .lean(),
       Product.countDocuments(filter),
+      Product.countDocuments(countsFilter),
+      Product.aggregate([
+        { $match: countsFilter },
+        { $unwind: '$categoryIds' },
+        { $group: { _id: '$categoryIds', count: { $sum: 1 } } },
+      ]),
     ]);
+
+    const categoryCounts = {};
+    (categoryAgg || []).forEach((row) => {
+      if (row?._id) {
+        categoryCounts[String(row._id)] = Number(row.count) || 0;
+      }
+    });
 
     return {
       items: (rawItems || []).map(formatAdminListProduct).filter(Boolean),
       pagination: getPaginationMeta(total, page, limit),
+      facets: {
+        totalProducts,
+        categoryCounts,
+      },
     };
   }
 

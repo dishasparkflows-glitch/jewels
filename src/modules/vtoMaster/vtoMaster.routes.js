@@ -6,9 +6,7 @@ const { ROLES } = require('../../config/constants');
 
 // Public or storefront lookup
 router.get('/lookup', vtoMasterController.getLookup);
-router.get('/part/:bodyPart', vtoMasterController.getByBodyPart);
 router.get('/', vtoMasterController.getAll);
-router.get('/:id', vtoMasterController.getOne);
 
 // Protected Admin endpoints
 router.post(
@@ -23,13 +21,6 @@ router.put(
   authenticate,
   authorize(ROLES.SUPER_ADMIN, ROLES.ADMIN),
   vtoMasterController.update
-);
-
-router.delete(
-  '/:id',
-  authenticate,
-  authorize(ROLES.SUPER_ADMIN, ROLES.ADMIN),
-  vtoMasterController.delete
 );
 
 module.exports = router;

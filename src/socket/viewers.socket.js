@@ -114,12 +114,6 @@ function getOrCreateProductState(productId) {
   return state;
 }
 
-function getProductViewerCount(productId) {
-  if (!productId) return 32;
-  const state = getOrCreateProductState(productId);
-  return state.count;
-}
-
 function initViewerSocket(server) {
   const allowedOrigins = [
     URL.ADMIN_URL,
@@ -222,15 +216,6 @@ function initViewerSocket(server) {
       }
     });
 
-    socket.on('leave_user', ({ sessionId } = {}) => {
-      if (socket.data.userId) {
-        socket.leave(`user:${socket.data.userId}`);
-      }
-      if (sessionId && typeof sessionId === 'string') {
-        socket.leave(`session:${sessionId.trim()}`);
-      }
-    });
-
     socket.on('disconnect', () => {
       if (currentJoinedProduct) {
         leaveProduct(socket, currentJoinedProduct);
@@ -296,7 +281,6 @@ function emitCartUpdate({ userId, sessionId, cartCount, totalItems }) {
 
 module.exports = {
   initViewerSocket,
-  getProductViewerCount,
   emitWishlistUpdate,
   emitCartUpdate,
 };

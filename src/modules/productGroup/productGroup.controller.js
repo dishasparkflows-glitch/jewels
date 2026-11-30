@@ -27,13 +27,13 @@ class ProductGroupController {
 
     // ------------------------------- create product group ----------------------------
   create = catchAsync(async (req, res) => {
-    const group = await productGroupService.createGroup(req.body, req.user?._id);
+    await productGroupService.createGroup(req.body, req.user?._id);
     ApiResponse.created(res, null, 'Product group created successfully');
   });
 
     // ------------------------------- update product group ----------------------------
   update = catchAsync(async (req, res) => {
-    const group = await productGroupService.updateGroup(req.params.id, req.body, req.user?._id);
+    await productGroupService.updateGroup(req.params.id, req.body, req.user?._id);
     ApiResponse.success(res, null, 'Product group updated successfully');
   });
 
@@ -108,13 +108,6 @@ class ProductGroupController {
     ApiResponse.success(res, null, result.message);
   });
 
-  bulkDraft = catchAsync(async (req, res) => {
-    const result = await productGroupService.bulkDraftGroups(
-      req.body.groupIds,
-      req.user?._id
-    );
-    ApiResponse.success(res, null, result.message);
-  });
 
   getUngrouped = catchAsync(async (req, res) => {
     const { items, pagination } = await productGroupService.getUngroupedProducts(req.query);

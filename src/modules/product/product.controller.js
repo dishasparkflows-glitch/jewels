@@ -68,12 +68,13 @@ class ProductController {
 
   // ------------------------------- get lightweight admin product list ----------------------------
   getAdminList = catchAsync(async (req, res) => {
-    const { items, pagination } = await productService.getAdminList(req.query);
+    const { items, pagination, facets } = await productService.getAdminList(req.query);
     ApiResponse.paginated(
       res,
       items,
       pagination,
-      'Admin products retrieved successfully'
+      'Admin products retrieved successfully',
+      facets
     );
   });
 

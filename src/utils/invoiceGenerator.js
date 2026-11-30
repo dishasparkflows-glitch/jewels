@@ -232,32 +232,6 @@ function drawLotusEmblem(doc, cx, cy, color = '#8C6D46') {
   doc.restore();
 }
 
-function drawCornerBotanical(doc, pageWidth) {
-  doc.save();
-  doc.strokeColor('#E6DACA').lineWidth(0.7);
-  // Subtle top-right botanical leaf line art
-  const ox = pageWidth;
-  doc.path(`M ${ox - 95},0 Q ${ox - 65},22 ${ox - 20},45`).stroke();
-  doc.path(`M ${ox - 72},14 Q ${ox - 82},28 ${ox - 62},32 Q ${ox - 60},20 ${ox - 72},14 Z`).stroke();
-  doc.path(`M ${ox - 50},25 Q ${ox - 58},42 ${ox - 36},44 Q ${ox - 36},30 ${ox - 50},25 Z`).stroke();
-  doc.path(`M ${ox - 28},38 Q ${ox - 32},54 ${ox - 12},56 Q ${ox - 14},42 ${ox - 28},38 Z`).stroke();
-  doc.path(`M ${ox - 42},0 Q ${ox - 25},20 ${ox},32`).stroke();
-  doc.path(`M ${ox - 26},10 Q ${ox - 10},4 ${ox - 6},20 Q ${ox - 20},20 ${ox - 26},10 Z`).stroke();
-  doc.restore();
-}
-
-function drawBottomBorderPattern(doc, pageWidth, pageHeight) {
-  doc.save();
-  doc.strokeColor('#EAE0D2').lineWidth(0.65);
-  const baseY = pageHeight;
-  const step = 26;
-  for (let x = 0; x < pageWidth + step; x += step) {
-    doc.circle(x, baseY - 2, 13).stroke();
-    doc.circle(x + step / 2, baseY - 2, 13).stroke();
-  }
-  doc.restore();
-}
-
 function drawDiamondFallback(doc, boxX, boxY, boxSize) {
   const cx = boxX + boxSize / 2;
   const cy = boxY + boxSize / 2;
@@ -411,10 +385,8 @@ async function generateInvoicePDF(order, options = {}) {
       const rightMargin = pageWidth - 36; // 559.28
       const contentWidth = rightMargin - leftMargin; // 523.28
 
-      // Background warm ivory tint + subtle luxury accents
+      // Background warm ivory tint
       doc.rect(0, 0, pageWidth, pageHeight).fill('#FAF7F2');
-      drawCornerBotanical(doc, pageWidth);
-      drawBottomBorderPattern(doc, pageWidth, pageHeight);
 
       let y = 34;
 

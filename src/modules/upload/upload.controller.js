@@ -116,6 +116,7 @@ const getPresignedUrl = catchAsync(async (req, res) => {
   );
 });
 
+// ------------------------------- get file -----------------------------
 const getFile = catchAsync(async (req, res) => {
   const key = typeof req.query.key === 'string' ? req.query.key : '';
   if (!/^products\/[a-zA-Z0-9._/-]+$/.test(key) || key.includes('..')) {

@@ -984,6 +984,7 @@ const buildProductSearchFilter = (search) => {
 const buildProductTypeFilter = (productType, isOrnateSpecified = false) => {
   if (!productType) return null;
   const pt = String(productType).toLowerCase();
+  if (pt === 'all') return null;
   if (pt === 'gold') {
     return { productType: 'gold' };
   }

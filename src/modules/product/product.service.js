@@ -6,6 +6,7 @@ const productGroupService = require('../productGroup/productGroup.service');
 const HomeSection = require('../homeSection/homeSection.model');
 const Review = require('../review/review.model');
 const ApiError = require('../../utils/ApiError');
+const redisClient = require('../../utils/redisClient');
 const { getRequestContext } = require('../../utils/context');
 const { getPagination, getPaginationMeta } = require('../../utils/pagination');
 const { escapeRegex, parseCsvList } = require('../../utils/string');
@@ -53,6 +54,58 @@ const {
 
 const CARD_SELECT_FIELDS =
   '_id colorImages metalColorIds stockStatus categoryIds basicInfo pricing ornate productType isOrnate';
+
+const STOREFRONT_LIST_SELECT_FIELDS = [
+  '_id',
+  'basicInfo.title',
+  'basicInfo.slug',
+  'basicInfo.description',
+  'basicInfo.gender',
+  'pricing.salePrice',
+  'pricing.mrp',
+  'pricing.minPrice',
+  'pricing.maxPrice',
+  'productType',
+  'isOrnate',
+  'stockStatus',
+  'categoryIds',
+  'menuItemIds',
+  'metalColorIds',
+  'metalPurityIds',
+  'colorImages',
+  'images',
+  'image',
+  'ornate.ornateImages',
+  'ornate.firstPhoto',
+  'ornate.tagNo',
+  'variants.price',
+  'variants.salePrice',
+  'variants.pricing',
+  'variants.metalPurityId',
+  'variants.metalColorId',
+  'variants.diamondTypeId',
+  'variants.diamondShapeId',
+  'variants.diamondClarityId',
+  'variants.diamondColorId',
+  'variants.caratWeight',
+  'variants.centerDiamondWeight',
+  'centerDiamondRows.diamondTypeId',
+  'centerDiamondRows.diamondShapeId',
+  'centerDiamondRows.diamondClarityId',
+  'centerDiamondRows.diamondColorId',
+  'centerDiamondRows.caratWeight',
+].join(' ');
+
+const STOREFRONT_UNSET_HEAVY_FIELDS = [
+  'sideDiamondRows',
+  'colorStoneRows',
+  'sideColorStoneRows',
+  'seo',
+  'productSpecifications',
+  'descriptionSections',
+  'meta',
+  'demoMetrics',
+];
 
 const ADMIN_LIST_SELECT_FIELDS = [
   '_id',
@@ -218,7 +271,8 @@ class ProductService {
   // ------------------------------- caching & background pricing refresh ----------------------------
   _invalidateProductCaches() {
     this._lastPricingRefreshAt = 0;
-    if (this._detailCache) this._detailCache.clear();
+    this._certCache = null;
+    return redisClient.deleteByPattern('products:*').catch(() => {});
   }
 
   async _getCachedCertificateImage() {
@@ -269,7 +323,6 @@ class ProductService {
 
       if (writes.length) {
         await Product.bulkWrite(writes);
-        if (this._detailCache) this._detailCache.clear();
       }
       this._lastPricingRefreshAt = Date.now();
     })();
@@ -310,6 +363,7 @@ class ProductService {
 
     const created = await Product.create(await this.applyPricing(data));
     await this._refreshGroupsSafely(created._id, 'product creation');
+    this._invalidateProductCaches();
     return created;
   }
 
@@ -329,34 +383,13 @@ class ProductService {
   // ------------------------------- get product by sku or tag ----------------------------
   async getBySkuOrTag(code, userId = null) {
     this.refreshCalculatedPrices({ background: true });
-    if (!this._detailCache) {
-      this._detailCache = new Map();
-    }
-
-    const cacheKey = String(code || '').trim();
-    const cached = this._detailCache.get(cacheKey);
-    if (cached && Date.now() - cached.at < 60_000) {
-      if (!userId) return cached.data;
-      const wishlistedSet = await this._getWishlistSet(userId);
-      return { ...cached.data, inWishlist: wishlistedSet.has(String(cached.data._id)) };
-    }
-
     const product = await resolveProductByCodeOrId(code, getProductPopulateOptions());
     if (!product) {
       throw new ApiError(404, `Product with SKU/Tag "${code}" not found`);
     }
 
-    const enriched = await this._enrichProductDetail(product, null);
-    const formattedBase = formatStorefrontProductDetail(enriched);
-
-    if (this._detailCache.size >= 200) {
-      const oldestKey = this._detailCache.keys().next().value;
-      if (oldestKey !== undefined) this._detailCache.delete(oldestKey);
-    }
-    this._detailCache.set(cacheKey, { data: formattedBase, at: Date.now() });
-
-    const wishlistedSet = await this._getWishlistSet(userId);
-    return wishlistedSet.has(String(product._id)) ? { ...formattedBase, inWishlist: true } : formattedBase;
+    const enriched = await this._enrichProductDetail(product, userId);
+    return formatStorefrontProductDetail(enriched);
   }
 
   // ------------------------------- get all products ----------------------------
@@ -364,9 +397,11 @@ class ProductService {
     this.refreshCalculatedPrices({ background: true });
     const { page, limit, skip } = getPagination(queryParams);
     const filter = buildBaseListFilter(queryParams);
+    const isStorefrontView = queryParams.view === 'storefront';
 
-    if (queryParams.forweb || queryParams.view === 'storefront') filter['visibility.web'] = true;
-    if (queryParams.forapp) filter['visibility.app'] = true;
+    const isForApp = isTruthyFlag(queryParams.forapp) || isTruthyFlag(queryParams.forApp);
+    if (isForApp) filter['visibility.app'] = true;
+    else if (queryParams.forweb || isStorefrontView) filter['visibility.web'] = true;
 
     if (queryParams.category) {
       const catFilter = await resolveCategoryFilter(queryParams.category);
@@ -407,7 +442,10 @@ class ProductService {
     }
 
     let groupMetaByRepId = new Map();
-    const shouldIncludeGroups = isTruthyFlag(queryParams.includeGroups) || queryParams.view === 'storefront';
+    const shouldIncludeGroups =
+      queryParams.includeGroups !== undefined && queryParams.includeGroups !== ''
+        ? isTruthyFlag(queryParams.includeGroups)
+        : isStorefrontView;
     if (shouldIncludeGroups) {
       try {
         const grouped = await buildGroupListingCondition({
@@ -430,8 +468,10 @@ class ProductService {
 
     // Facet counts respect all other filters, but not the current audience selection.
     const facetFilter = { ...filter };
-    const genders = getShopForGenders(queryParams.shopFor);
-    if (genders.length) filter['basicInfo.gender'] = { $in: genders };
+    const shopForGenders = getShopForGenders(queryParams.shopFor);
+    const directGenders = !shopForGenders.length ? parseCsvList(queryParams.gender) : [];
+    const resolvedGenders = shopForGenders.length ? shopForGenders : directGenders;
+    if (resolvedGenders.length) filter['basicInfo.gender'] = { $in: resolvedGenders };
 
     const dynamicConditions = await buildDynamicCatalogFilters(queryParams);
     if (dynamicConditions.length) {
@@ -443,26 +483,40 @@ class ProductService {
 
     const colorPopulation = { path: 'metalColorIds colorImages.metalColorId', select: 'name colorCode colorCodeEnd code hex' };
     const priceSort = { 'price-low': 1, 'price-high': -1, price_asc: 1, price_desc: -1 }[queryParams.sort];
-    const fallbackSort =
-      queryParams.sort === 'name_asc'
-        ? { 'basicInfo.title': 1, _id: -1 }
-        : { productType: 1, 'meta.createdAt': -1, _id: -1 };
+    const fallbackSortMap = {
+      name_asc: { 'basicInfo.title': 1, _id: -1 },
+      oldest: { 'meta.createdAt': 1, _id: 1 },
+      newest: { productType: 1, 'meta.createdAt': -1, _id: -1 },
+    };
+    const fallbackSort = fallbackSortMap[queryParams.sort] || { productType: 1, 'meta.createdAt': -1, _id: -1 };
 
-    const itemQuery = priceSort
-      ? Product.aggregate([
-          { $match: Product.find(filter).cast(Product) },
-          {
-            $set: {
-              cataloguePrice: effectivePrice,
-              cataloguePriceMissing: { $cond: [{ $eq: [effectivePrice, null] }, 1, 0] },
-            },
+    let itemQuery;
+    if (priceSort) {
+      const pipeline = [
+        { $match: Product.find(filter).cast(Product) },
+        {
+          $set: {
+            cataloguePrice: effectivePrice,
+            cataloguePriceMissing: { $cond: [{ $eq: [effectivePrice, null] }, 1, 0] },
           },
-          { $sort: { cataloguePriceMissing: 1, cataloguePrice: priceSort, _id: -1 } },
-          { $skip: skip },
-          { $limit: limit },
-          { $unset: ['cataloguePrice', 'cataloguePriceMissing'] },
-        ]).then((products) => Product.populate(products, colorPopulation))
-      : Product.find(filter).populate(colorPopulation).sort(fallbackSort).skip(skip).limit(limit).lean();
+        },
+        { $sort: { cataloguePriceMissing: 1, cataloguePrice: priceSort, _id: -1 } },
+        { $skip: skip },
+        { $limit: limit },
+        {
+          $unset: isStorefrontView
+            ? ['cataloguePrice', 'cataloguePriceMissing', ...STOREFRONT_UNSET_HEAVY_FIELDS]
+            : ['cataloguePrice', 'cataloguePriceMissing'],
+        },
+      ];
+      itemQuery = Product.aggregate(pipeline).then((products) => Product.populate(products, colorPopulation));
+    } else {
+      let query = Product.find(filter);
+      if (isStorefrontView) {
+        query = query.select(STOREFRONT_LIST_SELECT_FIELDS);
+      }
+      itemQuery = query.populate(colorPopulation).sort(fallbackSort).skip(skip).limit(limit).lean();
+    }
 
     const [items, total, shopFor, wishlistedSet] = await Promise.all([
       itemQuery,
@@ -474,16 +528,8 @@ class ProductService {
     const enrichedItems = (items || []).map((rawItem) =>
       withColorStatuses(enrichProductWithGroupMeta(rawItem, groupMetaByRepId))
     );
-    const formatted = queryParams.view === 'storefront' ? enrichedItems.map(formatStorefrontProduct) : enrichedItems;
+    const formatted = isStorefrontView ? enrichedItems.map(formatStorefrontProduct) : enrichedItems;
     const finalItems = this._applyWishlistFlag(formatted, wishlistedSet);
-
-    if (!priceSort) {
-      finalItems.sort((a, b) => {
-        const isGoldA = (a.productType || '').toLowerCase() === 'gold' ? 0 : 1;
-        const isGoldB = (b.productType || '').toLowerCase() === 'gold' ? 0 : 1;
-        return isGoldA - isGoldB;
-      });
-    }
 
     return {
       items: finalItems,
@@ -540,100 +586,16 @@ class ProductService {
 
   // ------------------------------- get search storefront products ----------------------------
   async getSearchStorefront(queryParams = {}, userId = null) {
-    await this.refreshCalculatedPrices();
-    const { page, limit, skip } = getPagination(queryParams);
-    const searchTerm = (queryParams.search || queryParams.q || '').trim();
-
-    const conditions = [{ 'meta.deletedAt': null }, { status: 'approved' }, this._buildVisibilityCondition(queryParams)];
-
-    if (searchTerm) {
-      const searchRegex = new RegExp(escapeRegex(searchTerm), 'i');
-      conditions.push({
-        $or: [
-          { 'basicInfo.title': searchRegex },
-          { 'basicInfo.slug': searchRegex },
-          { 'basicInfo.sku': searchRegex },
-          { 'basicInfo.description': searchRegex },
-          { productType: searchRegex },
-        ],
-      });
-    }
-
-    if (queryParams.category) conditions.push({ categoryIds: queryParams.category });
-    if (queryParams.menuItem) conditions.push({ menuItemIds: queryParams.menuItem });
-    if (queryParams.productType && queryParams.productType !== 'all') {
-      conditions.push({ productType: String(queryParams.productType).toLowerCase() });
-    }
-    if (queryParams.isOrnate !== undefined && queryParams.isOrnate !== '') {
-      conditions.push({ isOrnate: queryParams.isOrnate === 'true' });
-    }
-
-    const genders = parseCsvList(queryParams.shopFor || queryParams.gender);
-    if (genders.length > 0) conditions.push({ 'basicInfo.gender': { $in: genders } });
-
-    if (queryParams.minPrice || queryParams.maxPrice) {
-      const priceFilter = {};
-      if (queryParams.minPrice) priceFilter.$gte = Number(queryParams.minPrice);
-      if (queryParams.maxPrice) priceFilter.$lte = Number(queryParams.maxPrice);
-      conditions.push({ $or: [{ 'pricing.salePrice': priceFilter }, { 'pricing.mrp': priceFilter }] });
-    }
-
-    const presetRanges = parsePriceRangeTokens(queryParams.priceRanges || queryParams.priceRange);
-    if (presetRanges.length > 0) {
-      conditions.push({
-        $or: presetRanges.map(({ min, max }) => {
-          const priceFilter = {};
-          if (min !== null) priceFilter.$gte = min;
-          if (max !== null) priceFilter.$lte = max;
-          return { $or: [{ 'pricing.salePrice': priceFilter }, { 'pricing.mrp': priceFilter }] };
-        }),
-      });
-    }
-
-    let groupMetaByRepId = new Map();
-    const includeGroups = isTruthyFlag(queryParams.includeGroups) || queryParams.includeGroups === undefined;
-    if (includeGroups) {
-      try {
-        const grouped = await buildGroupListingCondition({ categoryParam: queryParams.category || null });
-        groupMetaByRepId = grouped.groupMetaByRepId;
-        conditions.push(grouped.condition);
-      } catch (groupErr) {
-        console.error('Error in search storefront group query:', groupErr);
-      }
-    }
-
-    const filter = conditions.length === 1 ? conditions[0] : { $and: conditions };
-    const sortMap = {
-      price_asc: { 'pricing.salePrice': 1, _id: -1 },
-      price_desc: { 'pricing.salePrice': -1, _id: -1 },
-      oldest: { 'meta.createdAt': 1, _id: 1 },
-    };
-    const sort = sortMap[queryParams.sort] || { 'meta.createdAt': -1, _id: -1 };
-
-    const selectFields =
-      '_id basicInfo pricing ornate productType isOrnate colorImages metalColorIds metalPurityIds variants centerDiamondRows stockStatus categoryIds menuItemIds meta';
-
-    const [rawItems, total, wishlistedSet] = await Promise.all([
-      Product.find(filter)
-        .select(selectFields)
-        .populate('metalColorIds colorImages.metalColorId', 'name colorCode colorCodeEnd code hex')
-        .sort(sort)
-        .skip(skip)
-        .limit(limit)
-        .lean(),
-      Product.countDocuments(filter),
-      this._getWishlistSet(userId),
-    ]);
-
-    const enrichedItems = (rawItems || []).map((rawItem) => enrichProductWithGroupMeta(rawItem, groupMetaByRepId));
-    const items = this._applyWishlistFlag(enrichedItems.map(formatStorefrontProduct), wishlistedSet);
-
-    return { items, pagination: getPaginationMeta(total, page, limit) };
+    const { items, pagination } = await this.getAll(
+      { ...queryParams, view: 'storefront', includeFacets: 'false' },
+      userId
+    );
+    return { items, pagination };
   }
 
   // ------------------------------- get home products ----------------------------
   async getHomeProducts(queryParams = {}, userId = null) {
-    await this.refreshCalculatedPrices();
+    this.refreshCalculatedPrices({ background: true });
     const limit = Math.min(Number(queryParams.limit) || 24, 50);
     const filter = { 'meta.deletedAt': null, status: 'approved', ...this._buildVisibilityCondition(queryParams) };
 
@@ -701,7 +663,7 @@ class ProductService {
 
   // ------------------------------- get home sections with products ----------------------------
   async getHomeSections(queryParams = {}, userId = null) {
-    await this.refreshCalculatedPrices();
+    this.refreshCalculatedPrices({ background: true });
     const sections = await HomeSection.find({ status: 'active', 'visibility.website': { $ne: false } })
       .sort({ order: 1, _id: 1 })
       .lean();
@@ -820,7 +782,7 @@ class ProductService {
 
   // ------------------------------- get most liked products ----------------------------
   async getMostLiked(queryParams = {}, userId = null) {
-    await this.refreshCalculatedPrices();
+    this.refreshCalculatedPrices({ background: true });
     const limit = Math.min(Number(queryParams.limit) || 6, 24);
 
     const filter = {
@@ -834,20 +796,24 @@ class ProductService {
 
     const [rawItems, wishlistedSet] = await Promise.all([
       Product.find(filter)
-        .populate(getProductPopulateOptions())
+        .select(STOREFRONT_LIST_SELECT_FIELDS)
+        .populate('metalColorIds colorImages.metalColorId', 'name colorCode colorCodeEnd code hex')
         .sort({ 'demoMetrics.soldCount': -1, 'meta.createdAt': -1 })
         .limit(limit)
         .lean(),
       this._getWishlistSet(userId),
     ]);
 
-    const formatted = rawItems.map(formatStorefrontProduct).filter((item) => item && (item.images?.length > 0 || item.image));
+    const formatted = rawItems
+      .map(withColorStatuses)
+      .map(formatStorefrontProduct)
+      .filter((item) => item && (item.images?.length > 0 || item.image));
     return this._applyWishlistFlag(formatted, wishlistedSet);
   }
 
   // ------------------------------- get product lookup ----------------------------
   async getLookup(queryParams = {}) {
-    await this.refreshCalculatedPrices();
+    this.refreshCalculatedPrices({ background: true });
     const { page, limit, skip } = getPagination(queryParams);
     const conditions = [{ 'meta.deletedAt': null }];
 
@@ -976,6 +942,7 @@ class ProductService {
     if (!product) throw new ApiError(404, 'Product not found');
 
     await this._refreshGroupsSafely(product._id, `product update (${id})`);
+    this._invalidateProductCaches();
     return product;
   }
 
@@ -1073,6 +1040,7 @@ class ProductService {
       }
     }
 
+    this._invalidateProductCaches();
     return {
       totalFound: count,
       processed,

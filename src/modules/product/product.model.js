@@ -380,6 +380,9 @@ productSchema.index({ 'meta.createdAt': -1 });
 productSchema.index({ 'meta.deletedAt': 1, status: 1, 'visibility.web': 1, 'pricing.salePrice': 1 });
 productSchema.index({ 'meta.deletedAt': 1, status: 1, categoryIds: 1 });
 productSchema.index({ 'meta.deletedAt': 1, status: 1, 'basicInfo.sku': 1 });
+productSchema.index({ 'basicInfo.slug': 1 });
+productSchema.index({ 'basicInfo.sku': 1 });
+productSchema.index({ 'ornate.tagNo': 1 });
 productSchema.index({ 'meta.deletedAt': 1, 'variants.diamondTypeId': 1 });
 productSchema.pre('save', function (next) {
   const isOrnate = Boolean(this.isOrnate);

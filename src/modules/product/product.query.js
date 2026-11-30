@@ -690,15 +690,10 @@ async function buildDynamicCatalogFilters(queryParams = {}) {
     const metals = parseCsvList(queryParams.metal);
     if (metals.length) {
       const orBranches = [];
-      let MetalColorModel = null;
-      try {
-        MetalColorModel = mongoose.model('MetalColor');
-      } catch {
-        MetalColorModel = null;
-      }
+      const metalRegexes = metals.map((m) => new RegExp(escapeRegex(m), 'i'));
 
-      for (const m of metals) {
-        const reg = new RegExp(escapeRegex(m), 'i');
+      metals.forEach((m, idx) => {
+        const reg = metalRegexes[idx];
         if (/silver/i.test(m)) {
           orBranches.push({ productType: 'silver' }, { 'ornate.metalName': reg });
         } else if (/gold/i.test(m)) {
@@ -706,22 +701,21 @@ async function buildDynamicCatalogFilters(queryParams = {}) {
         } else if (/platinum/i.test(m)) {
           orBranches.push({ 'ornate.metalName': reg });
         }
-
-        if (MetalColorModel) {
-          try {
-            const matchingColors = await MetalColorModel.find({ name: reg }).distinct('_id');
-            if (matchingColors.length) {
-              orBranches.push(
-                { metalColorIds: { $in: matchingColors } },
-                { 'variants.metalColorId': { $in: matchingColors } },
-                { 'colorImages.metalColorId': { $in: matchingColors } }
-              );
-            }
-          } catch (_) {
-            // ignore optional MetalColor lookup errors
-          }
-        }
         orBranches.push({ 'basicInfo.title': reg });
+      });
+
+      try {
+        const MetalColorModel = mongoose.model('MetalColor');
+        const matchingColors = await MetalColorModel.find({ name: { $in: metalRegexes } }).distinct('_id');
+        if (matchingColors.length) {
+          orBranches.push(
+            { metalColorIds: { $in: matchingColors } },
+            { 'variants.metalColorId': { $in: matchingColors } },
+            { 'colorImages.metalColorId': { $in: matchingColors } }
+          );
+        }
+      } catch (_) {
+        // ignore optional MetalColor lookup errors
       }
       if (orBranches.length) andConditions.push({ $or: orBranches });
     }

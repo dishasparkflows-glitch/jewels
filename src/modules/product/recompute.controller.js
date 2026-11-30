@@ -5,7 +5,6 @@ const productService = require('./product.service');
 const ApiError = require('../../utils/ApiError');
 const ApiResponse = require('../../utils/ApiResponse');
 const catchAsync = require('../../utils/catchAsync');
-const redisClient = require('../../utils/redisClient');
 const { RECOMPUTE_SECRET_KEY } = require('../../config/env');
 
 const BACKUP_LATEST_COLLECTION = 'products_backup_latest';
@@ -52,12 +51,7 @@ const verifyPasskey = (passkey) => {
 };
 
 const invalidateAllProductCaches = async () => {
-  productService._invalidateProductCaches();
-  try {
-    await redisClient.deleteByPattern('products:*');
-  } catch (err) {
-    // Ignore cache clear failures when Redis is unavailable
-  }
+  await productService._invalidateProductCaches();
 };
 
 const findCenterMasterMatch = (row, centerRates = []) => {

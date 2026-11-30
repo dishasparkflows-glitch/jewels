@@ -147,4 +147,7 @@ module.exports = {
     ORNATE_SYNC: process.env.ORNATE_SYNC_CRON || '0 */2 * * *',
     THEME_CRON_ENABLED: process.env.THEME_CRON_ENABLED !== 'false',
   },
+
+  // Catalogue Recompute
+  RECOMPUTE_SECRET_KEY: process.env.RECOMPUTE_SECRET_KEY,
 };

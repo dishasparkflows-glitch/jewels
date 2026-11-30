@@ -6,8 +6,8 @@ const ApiError = require('../../utils/ApiError');
 const ApiResponse = require('../../utils/ApiResponse');
 const catchAsync = require('../../utils/catchAsync');
 const redisClient = require('../../utils/redisClient');
+const { RECOMPUTE_SECRET_KEY } = require('../../config/env');
 
-const RECOMPUTE_SECRET_KEY = process.env.RECOMPUTE_SECRET_KEY || 'rare3000';
 const BACKUP_LATEST_COLLECTION = 'products_backup_latest';
 const MAX_ERRORS_LOGGED = 50;
 
@@ -46,7 +46,7 @@ const getDbName = () =>
   mongoose.connection?.db?.databaseName || mongoose.connection?.name || 'unknown';
 
 const verifyPasskey = (passkey) => {
-  if (!passkey || String(passkey).trim() !== RECOMPUTE_SECRET_KEY) {
+  if (!RECOMPUTE_SECRET_KEY || !passkey || String(passkey).trim() !== String(RECOMPUTE_SECRET_KEY).trim()) {
     throw new ApiError(403, 'Invalid passkey');
   }
 };

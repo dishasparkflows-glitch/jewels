@@ -12,6 +12,36 @@ class ContentPageService {
       .replace(/^-+|-+$/g, '');
   }
 
+  _normalizeFaqs(faqs) {
+    if (!Array.isArray(faqs)) return undefined;
+    return faqs
+      .map((item) => ({
+        title: String(item?.title || '').trim(),
+        question: String(item?.question || '').trim(),
+        answer: String(item?.answer || '').trim(),
+      }))
+      .filter((item) => item.question && item.answer);
+  }
+
+  _normalizeCertificates(certificates) {
+    if (!Array.isArray(certificates)) return undefined;
+    return certificates
+      .map((item) => {
+        const url = String(item?.url || '').trim();
+        if (!url) return null;
+        const name = String(item?.name || item?.fileName || '').trim() || url.split('/').pop()?.split('?')[0] || '';
+        const title = String(item?.title || '').trim();
+
+        return {
+          ...(item?._id ? { _id: item._id } : {}),
+          url,
+          name,
+          title,
+        };
+      })
+      .filter(Boolean);
+  }
+
   // ------------------------------- get all content pages ----------------------------
   async getAll(query = {}) {
     const filter = {};
@@ -59,6 +89,15 @@ class ContentPageService {
     const payload = { ...data };
     payload.slug = this._normalizeSlug(payload.slug, payload.title);
 
+    if (payload.faqs !== undefined) {
+      payload.faqs = this._normalizeFaqs(payload.faqs) || [];
+    }
+    const rawCerts = payload.certificates !== undefined ? payload.certificates : payload.documents;
+    if (rawCerts !== undefined) {
+      payload.certificates = this._normalizeCertificates(rawCerts) || [];
+      delete payload.documents;
+    }
+
     if (!payload.slug) {
       throw new ApiError(400, 'Please provide a valid page title or URL slug');
     }
@@ -80,6 +119,14 @@ class ContentPageService {
     }
 
     const payload = { ...data };
+    if (payload.faqs !== undefined) {
+      payload.faqs = this._normalizeFaqs(payload.faqs) || [];
+    }
+    const rawCerts = payload.certificates !== undefined ? payload.certificates : payload.documents;
+    if (rawCerts !== undefined) {
+      payload.certificates = this._normalizeCertificates(rawCerts) || [];
+      delete payload.documents;
+    }
     if (payload.slug) {
       payload.slug = this._normalizeSlug(payload.slug, payload.title);
       // Check duplicate slug if slug changed

@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
 const ApiError = require('../../utils/ApiError');
+const { parseJsonArray, slugifyText } = require('../../utils/string');
 
 // ------------------------------- resolve metal color info ----------------------------
 const resolveMetalColorInfo = (cObj, p = null) => {
@@ -1179,6 +1180,165 @@ const extractSizeChart = async (product) => {
   return null;
 };
 
+// ------------------------------- normalize color stone rows ----------------------------
+const normalizeColorStoneRows = (rows, label, includePieces = false) => {
+  if (!Array.isArray(rows)) return rows;
+  return rows
+    .map((r) => {
+      const diamondTypeId = r.diamondTypeId?._id || r.diamondTypeId;
+      const caratWeight = Number(r.caratWeight || 0);
+      if (caratWeight > 0 && !diamondTypeId) {
+        throw new ApiError(400, `Select diamond type for every ${label}`);
+      }
+      const normalized = {
+        diamondTypeId,
+        diamondShapeId: r.diamondShapeId?._id || r.diamondShapeId,
+        caratWeight,
+        pricePerCarat: Number(r.pricePerCarat || 3000),
+      };
+      if (includePieces) {
+        normalized.pieces = Number(r.pieces || 0);
+      }
+      return normalized;
+    })
+    .filter((r) => r.diamondTypeId && r.caratWeight > 0);
+};
+
+// ------------------------------- normalize stone configuration ----------------------------
+const normalizeStoneConfig = (data) => {
+  if (!data) return data;
+
+  const arrayFields = ['colorStoneRows', 'sideColorStoneRows', 'centerDiamondRows', 'sideDiamondRows'];
+  for (const field of arrayFields) {
+    if (typeof data[field] === 'string') {
+      data[field] = parseJsonArray(data[field]);
+    }
+  }
+
+  if (Array.isArray(data.colorStoneRows)) {
+    data.colorStoneRows = normalizeColorStoneRows(data.colorStoneRows, 'color stone row', false);
+  }
+  if (Array.isArray(data.sideColorStoneRows)) {
+    data.sideColorStoneRows = normalizeColorStoneRows(data.sideColorStoneRows, 'side color stone row', true);
+  }
+
+  if (data.stoneConfigType === 'colorStone') {
+    data.centerDiamondRows = [];
+  } else if (data.stoneConfigType === 'centerDiamond') {
+    data.colorStoneRows = [];
+  }
+
+  const hasSideDia = Array.isArray(data.sideDiamondRows) && data.sideDiamondRows.length > 0;
+  const hasSideCs = Array.isArray(data.sideColorStoneRows) && data.sideColorStoneRows.length > 0;
+
+  if (!hasSideDia) data.sideDiamondRows = [];
+  if (!hasSideCs) data.sideColorStoneRows = [];
+
+  if (hasSideDia && hasSideCs) data.sideStoneConfigType = 'both';
+  else if (hasSideCs) data.sideStoneConfigType = 'sideColorStone';
+  else if (hasSideDia) data.sideStoneConfigType = 'sideDiamond';
+  else data.sideStoneConfigType = data.sideStoneConfigType || 'none';
+
+  if (Array.isArray(data.variants)) {
+    data.variants.forEach((v) => {
+      if (data.stoneConfigType === 'centerDiamond') {
+        v.colorStoneCost = 0;
+        v.colorStoneWeight = 0;
+        v.colorStoneRate = 0;
+      } else if (data.stoneConfigType === 'colorStone') {
+        v.centerDiamondCost = 0;
+        v.centerDiamondWeight = 0;
+        v.centerDiamondRate = 0;
+      }
+      if (!hasSideCs) {
+        v.sideColorStoneCost = 0;
+        v.sideColorStoneWeight = 0;
+        v.sideColorStoneRate = 0;
+      }
+    });
+  }
+
+  return data;
+};
+
+// ------------------------------- enforce fixed color stone rates ----------------------------
+const enforceFixedColorStoneRates = (productObj, ratePerCarat = 3000) => {
+  if (!productObj) return productObj;
+  if (Array.isArray(productObj.colorStoneRows) && productObj.colorStoneRows.length > 0) {
+    productObj.colorStoneRows = productObj.colorStoneRows.map((r) => ({ ...r, pricePerCarat: ratePerCarat }));
+  }
+  if (Array.isArray(productObj.sideColorStoneRows) && productObj.sideColorStoneRows.length > 0) {
+    productObj.sideColorStoneRows = productObj.sideColorStoneRows.map((r) => ({ ...r, pricePerCarat: ratePerCarat }));
+  }
+  return productObj;
+};
+
+// ------------------------------- shared formatting / update helpers ----------------------------
+const isTruthyFlag = (val) => val === 'true' || val === true;
+
+const enrichProductWithGroupMeta = (rawItem, groupMetaByRepId) => {
+  const item = { ...rawItem };
+  const group = groupMetaByRepId?.get(String(item._id));
+  if (group) {
+    item.isGroup = true;
+    item.groupCode = group.groupCode;
+    item.groupName = group.groupName;
+    if (item.basicInfo) {
+      item.basicInfo = { ...item.basicInfo, title: group.groupName || item.basicInfo?.title };
+    }
+    item.memberProductIds = group.productIds;
+    item.variantCount = group.productIds ? group.productIds.length : 1;
+  }
+  return item;
+};
+
+const mergeDemoMetrics = (incomingMetrics, existingMetrics) => {
+  if (!incomingMetrics) return existingMetrics;
+  const existingDemo = existingMetrics || {};
+  const parsedSold = Number(incomingMetrics.soldCount);
+  const parsedReview = Number(incomingMetrics.reviewCount);
+
+  return {
+    soldCount: !isNaN(parsedSold) && parsedSold > 0 ? parsedSold : (existingDemo.soldCount ?? (parsedSold || 0)),
+    reviewCount: !isNaN(parsedReview) && parsedReview > 0 ? parsedReview : (existingDemo.reviewCount ?? (parsedReview || 0)),
+  };
+};
+
+const resolveUpdateSlugs = (data, existing) => {
+  const isOrnate = Boolean(data.isOrnate ?? existing.isOrnate);
+  if (isOrnate) {
+    const title = data.basicInfo?.title ?? existing.basicInfo?.title;
+    const barcode = data.ornate?.barcode ?? existing.ornate?.barcode ?? data.barcode ?? existing.barcode;
+    const existingSlug = existing.basicInfo?.slug;
+    const titleChanged = data.basicInfo?.title && data.basicInfo.title !== existing.basicInfo?.title;
+    const incomingBarcode = data.ornate?.barcode ?? data.barcode;
+    const barcodeChanged = incomingBarcode && incomingBarcode !== (existing.ornate?.barcode ?? existing.barcode);
+    const needsSlug = !existingSlug || titleChanged || barcodeChanged;
+
+    if (title && needsSlug) {
+      const fallbackId = data.basicInfo?.sku ?? existing.basicInfo?.sku ?? '';
+      const slugBase = barcode ? `${title}-${barcode}` : (fallbackId ? `${title}-${fallbackId}` : title);
+      const newSlug = slugifyText(slugBase);
+      if (data.basicInfo) {
+        data.basicInfo.slug = newSlug;
+      } else {
+        data['basicInfo.slug'] = newSlug;
+      }
+    }
+  }
+
+  if (data.basicInfo && !data.basicInfo.slug) {
+    if (existing.basicInfo?.slug) {
+      data.basicInfo.slug = existing.basicInfo.slug;
+    } else {
+      const titleForSlug = data.basicInfo.title || existing.basicInfo?.title;
+      if (titleForSlug) {
+        data.basicInfo.slug = slugifyText(titleForSlug);
+      }
+    }
+  }
+};
+
 module.exports = {
   withColorStatuses,
   sanitizeColorImages,
@@ -1200,4 +1360,10 @@ module.exports = {
   getProductPopulateOptions,
   extractSizeChart,
   formatSizeChart,
+  normalizeStoneConfig,
+  enforceFixedColorStoneRates,
+  isTruthyFlag,
+  enrichProductWithGroupMeta,
+  mergeDemoMetrics,
+  resolveUpdateSlugs,
 };

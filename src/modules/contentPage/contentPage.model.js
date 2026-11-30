@@ -9,6 +9,21 @@ const seoSchema = new mongoose.Schema(
   { _id: false }
 );
 
+const faqItemSchema = new mongoose.Schema(
+  {
+    title: { type: String, trim: true, default: '' },
+    question: { type: String, trim: true, required: true },
+    answer: { type: String, trim: true, required: true },
+  },
+  { _id: false }
+);
+
+const certificateItemSchema = new mongoose.Schema({
+  url: { type: String, trim: true, required: true },
+  name: { type: String, trim: true, default: '' },
+  title: { type: String, trim: true, default: '' },
+});
+
 const contentPageSchema = new mongoose.Schema(
   {
     title: {
@@ -38,6 +53,14 @@ const contentPageSchema = new mongoose.Schema(
     content: {
       type: String,
       default: '',
+    },
+    faqs: {
+      type: [faqItemSchema],
+      default: [],
+    },
+    certificates: {
+      type: [certificateItemSchema],
+      default: [],
     },
     order: {
       type: Number,

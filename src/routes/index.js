@@ -63,6 +63,7 @@ const logisticsRoutes = require('../modules/logistics/logistics.routes');
 const returnRoutes = require('../modules/return/return.routes');
 const ownerRoutes = require('../modules/owner/owner.routes');
 const moduleRoutes = require('../modules/module/module.routes');
+const frontendRoutes = require('../modules/frontend/frontend.routes');
 const moduleAccessMiddleware = require('../middleware/moduleAccess.middleware');
 
 // Enforce owner-level module access restrictions when active
@@ -132,5 +133,6 @@ router.use('/stores', storeRoutes);
 router.use('/common', commonRoutes);
 router.use('/owners', ownerRoutes);
 router.use('/modules', moduleRoutes);
+router.use('/frontends', frontendRoutes);
 
 module.exports = router;

@@ -1,4 +1,5 @@
 const settingService = require('./setting.service');
+const commonService = require('../common/common.service');
 const catchAsync = require('../../utils/catchAsync');
 const ApiResponse = require('../../utils/ApiResponse');
 const redisClient = require('../../utils/redisClient');
@@ -20,6 +21,7 @@ class SettingController {
   updateSettings = catchAsync(async (req, res) => {
     const settings = await settingService.updateSettings(req.body);
     await redisClient.deleteByPattern('settings:*');
+    await commonService.bumpRevision();
     ApiResponse.success(res, settings, 'System settings updated successfully');
   });
 }

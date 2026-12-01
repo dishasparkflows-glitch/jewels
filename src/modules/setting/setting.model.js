@@ -128,6 +128,13 @@ const settingSchema = new mongoose.Schema(
       },
     },
 
+    // Active Storefront Frontend Template (e.g. 'frontend-a', 'frontend-b', 'frontend-c')
+    selectedFrontend: {
+      type: String,
+      trim: true,
+      default: 'frontend-a',
+    },
+
     // Storefront Theme
     currentThemeId: {
       type: mongoose.Schema.Types.ObjectId,

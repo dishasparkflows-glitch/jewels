@@ -283,6 +283,13 @@ const SYSTEM_MODULES = [
     apiPrefixes: ['/themes'],
   },
   {
+    id: 'storefront-designs',
+    title: 'Storefront Designs',
+    group: 'Content & Social',
+    path: '/storefront-designs',
+    apiPrefixes: ['/settings'],
+  },
+  {
     id: 'instagram',
     title: 'Instagram Posts',
     group: 'Content & Social',

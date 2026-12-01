@@ -5,6 +5,7 @@ const {
   attachModuleConnections,
 } = require('./owner.modules');
 const moduleService = require('../module/module.service');
+const frontendService = require('../frontend/frontend.service');
 const { syncOwnerReferenceData, getOwnerSeedPreview } = require('./owner.sync');
 const { escapeRegex } = require('../../utils/string');
 const ApiError = require('../../utils/ApiError');
@@ -110,12 +111,16 @@ class OwnerService {
     }
 
     const allowedModules = this.normalizeModules(data.allowedModules);
+    const frontendDoc = await frontendService.resolveFrontend(data.selectedFrontend);
+    const selectedFrontend = frontendDoc?._id || null;
     const status = data.status === 'inactive' ? 'inactive' : 'active';
 
     const syncResult = await moduleService.syncOwnerDatabaseModules({
       name,
       databaseUrl,
       allowedModules,
+      selectedFrontend,
+      selectedFrontendKey: frontendDoc?.key || 'frontend-a',
       status,
     });
     if (syncResult?.error) {
@@ -130,17 +135,23 @@ class OwnerService {
       databaseUrl: encryptDatabaseUrl(databaseUrl),
       websiteUrl,
       allowedModules,
+      selectedFrontend,
       status,
     });
 
-    const result = this.withEncryptedDatabaseUrl(created);
+    const populated = await Owner.findById(created._id)
+      .populate('selectedFrontend', 'key name tagline previewAccent previewBg status')
+      .lean();
+    const result = this.withEncryptedDatabaseUrl(populated || created);
     result.moduleSync = syncResult;
     return result;
   }
 
   // ------------------------------- get one owner ----------------------------
   async getOne(id) {
-    const item = await Owner.findOne({ _id: id, 'meta.deletedAt': null }).lean();
+    const item = await Owner.findOne({ _id: id, 'meta.deletedAt': null })
+      .populate('selectedFrontend', 'key name tagline previewAccent previewBg status')
+      .lean();
     if (!item) {
       throw new ApiError(404, 'Owner not found');
     }
@@ -160,6 +171,7 @@ class OwnerService {
     if (search) {
       const rx = new RegExp(escapeRegex(search), 'i');
       const allItems = await Owner.find(filter)
+        .populate('selectedFrontend', 'key name tagline previewAccent previewBg status')
         .sort({ 'meta.createdAt': -1 })
         .lean();
 
@@ -182,6 +194,7 @@ class OwnerService {
 
     const [items, total] = await Promise.all([
       Owner.find(filter)
+        .populate('selectedFrontend', 'key name tagline previewAccent previewBg status')
         .sort({ 'meta.createdAt': -1 })
         .skip(skip)
         .limit(limit)
@@ -292,11 +305,23 @@ class OwnerService {
       updatePayload.allowedModules = this.normalizeModules(data.allowedModules);
     }
 
+    let selectedFrontendKey;
+    if (data.selectedFrontend !== undefined) {
+      const frontendDoc = await frontendService.resolveFrontend(data.selectedFrontend);
+      updatePayload.selectedFrontend = frontendDoc?._id || null;
+      selectedFrontendKey = frontendDoc?.key || 'frontend-a';
+    }
+
     if (data.status !== undefined) {
       updatePayload.status = data.status === 'inactive' ? 'inactive' : 'active';
     }
 
-    const mergedOwner = { ...current, ...updatePayload, databaseUrl: effectiveDatabaseUrl };
+    const mergedOwner = {
+      ...current,
+      ...updatePayload,
+      ...(selectedFrontendKey ? { selectedFrontendKey } : {}),
+      databaseUrl: effectiveDatabaseUrl,
+    };
     const syncResult = await moduleService.syncOwnerDatabaseModules(mergedOwner);
     if (syncResult?.error) {
       throw new ApiError(
@@ -309,7 +334,7 @@ class OwnerService {
       { _id: id, 'meta.deletedAt': null },
       { $set: updatePayload },
       { returnDocument: 'after', runValidators: true }
-    );
+    ).populate('selectedFrontend', 'key name tagline previewAccent previewBg status');
 
     if (!item) {
       throw new ApiError(404, 'Owner not found');

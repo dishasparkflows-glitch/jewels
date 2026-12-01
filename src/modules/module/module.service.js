@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
 const Module = require('./module.model');
+const Frontend = require('../frontend/frontend.model');
 const { SYSTEM_MODULES } = require('../owner/owner.modules');
 const ApiError = require('../../utils/ApiError');
 const { escapeRegex } = require('../../utils/string');
@@ -177,6 +178,41 @@ class ModuleService {
       // Ensure helpful indexes exist without failing sync if legacy documents conflict
       await col.createIndex({ slug: 1 }, { unique: true }).catch(() => {});
       await col.createIndex({ status: 1 }).catch(() => {});
+
+      // Sync owner's selectedFrontend into their database's settings collection
+      if (owner.selectedFrontend || owner.selectedFrontendKey) {
+        let frontendKey = owner.selectedFrontendKey || owner.selectedFrontend?.key || '';
+        if (!frontendKey && owner.selectedFrontend) {
+          if (mongoose.Types.ObjectId.isValid(String(owner.selectedFrontend))) {
+            const frontendDoc = await Frontend.findById(owner.selectedFrontend).select('key').lean();
+            frontendKey = frontendDoc?.key || 'frontend-a';
+          } else {
+            frontendKey = String(owner.selectedFrontend).trim();
+          }
+        }
+        frontendKey = frontendKey || 'frontend-a';
+
+        const settingsCol = ownerConn.db.collection('settings');
+        const existingSetting = await settingsCol.findOne({ 'meta.deletedAt': null });
+        if (existingSetting) {
+          await settingsCol.updateOne(
+            { _id: existingSetting._id },
+            { $set: { selectedFrontend: frontendKey } }
+          );
+        } else {
+          await settingsCol.insertOne({
+            selectedFrontend: frontendKey,
+          });
+        }
+        await ownerConn.db
+          .collection('website_theme_settings')
+          .updateOne(
+            { key: 'storefront' },
+            { $inc: { revision: 1 }, $set: { updatedAt: now } },
+            { upsert: true }
+          )
+          .catch(() => {});
+      }
 
       const activeCount = ops.filter((op) => op.updateOne.update.$set.status === 'active').length;
       return {

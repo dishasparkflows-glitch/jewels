@@ -2,7 +2,7 @@ const Setting = require('./setting.model');
 const topAnnouncementService = require('../topAnnouncement/topAnnouncement.service');
 
 const STOREFRONT_SETTING_FIELDS =
-  '-_id businessDetails logoImage mobileLogoImage certificateImage loginModalImage trustBadges themeColors socialProof socialMedia topAnnouncement birthstones currency store otpSettings footerLinks';
+  '-_id selectedFrontend businessDetails logoImage mobileLogoImage certificateImage loginModalImage trustBadges themeColors socialProof socialMedia topAnnouncement birthstones currency store otpSettings footerLinks';
 
 const normalizeFooterLinksColumn = (links = [], { activeOnly = false } = {}) =>
   (Array.isArray(links) ? links : [])
@@ -69,6 +69,7 @@ class SettingService {
 
     return {
       ...setting,
+      selectedFrontend: setting.selectedFrontend || 'frontend-a',
       footerLinks: normalizeFooterLinksPayload(setting.footerLinks || {}, {
         activeOnly: true,
         includeEmptyColumns: true,
@@ -88,6 +89,15 @@ class SettingService {
         displayDirection: announcement?.displayDirection ?? setting.topAnnouncement?.displayDirection ?? 'horizontal',
         items: Array.isArray(announcement?.items) ? announcement.items : [],
       },
+    };
+  }
+
+  // ------------------------------- get common settings for bootstrap ----------------------------
+  async getCommonSettings() {
+    const lookup = await this.getLookup();
+    return {
+      settings: lookup,
+      topAnnouncement: lookup.topAnnouncement || { isEnabled: false, items: [] },
     };
   }
 

@@ -24,6 +24,11 @@ const ownerSchema = new mongoose.Schema(
       type: [String],
       default: [],
     },
+    selectedFrontend: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Frontend',
+      default: null,
+    },
     status: {
       type: String,
       enum: ['active', 'inactive'],

@@ -40,7 +40,6 @@
  * ============================================================================
  */
 
-const fs = require('fs');
 const path = require('path');
 const mongoose = require('mongoose');
 require('dotenv').config({ path: path.join(__dirname, '..', '..', '.env') });
@@ -638,6 +637,15 @@ function getNestedValue(obj, dotPath) {
   return dotPath.split('.').reduce((acc, part) => (acc != null ? acc[part] : undefined), obj);
 }
 
+async function getUniqueIndexes(toColl) {
+  try {
+    const idxs = await toColl.indexes();
+    return idxs.filter((i) => i.unique);
+  } catch (_) {
+    return [];
+  }
+}
+
 async function resolveUniqueConflicts(toColl, docs, uniqueIndexes, isExecute) {
   let conflictCount = 0;
   if (!uniqueIndexes || uniqueIndexes.length === 0 || docs.length === 0) return 0;
@@ -657,19 +665,43 @@ async function resolveUniqueConflicts(toColl, docs, uniqueIndexes, isExecute) {
       }
       if (!hasAllKeys) continue;
 
-      const existing = await toColl.findOne(
-        { ...filter, _id: { $ne: doc._id } },
-        { projection: { _id: 1 } }
-      );
-      if (existing) {
-        conflictCount++;
-        if (isExecute) {
-          await toColl.deleteOne({ _id: existing._id });
-        }
+      if (isExecute) {
+        const res = await toColl.deleteMany({ ...filter, _id: { $ne: doc._id } });
+        conflictCount += res.deletedCount || 0;
+      } else {
+        const count = await toColl.countDocuments({ ...filter, _id: { $ne: doc._id } });
+        conflictCount += count;
       }
     }
   }
   return conflictCount;
+}
+
+async function flushBatchWithRecovery(toColl, batchDocs, uniqueIndexes, isExecute) {
+  if (batchDocs.length === 0) return 0;
+  let conflicts = await resolveUniqueConflicts(toColl, batchDocs, uniqueIndexes, isExecute);
+  if (!isExecute) return conflicts;
+
+  const ops = batchDocs.map((d) => ({
+    replaceOne: {
+      filter: { _id: d._id },
+      replacement: d,
+      upsert: true,
+    },
+  }));
+
+  try {
+    await toColl.bulkWrite(ops, { ordered: false });
+  } catch (err) {
+    if (err?.code === 11000) {
+      const liveUniqueIndexes = await getUniqueIndexes(toColl);
+      conflicts += await resolveUniqueConflicts(toColl, batchDocs, liveUniqueIndexes, true);
+      await toColl.bulkWrite(ops, { ordered: false });
+    } else {
+      throw err;
+    }
+  }
+  return conflicts;
 }
 
 const SLUG_ALIASES = {
@@ -779,7 +811,6 @@ async function syncFiltersFromMaster({ masterConn, toConn, fallbackCategories, i
   const toCountAfter = await toFiltersColl.countDocuments();
   return {
     collection: 'filters',
-    source: `MASTER_DB (${masterConn.name})`,
     fromDocs: masterFilters.length,
     skippedDeleted: 0,
     toDocs: isExecute ? toCountAfter : Math.max(toCountAfter, masterFilters.length),
@@ -874,7 +905,6 @@ async function syncSettingsFromMaster({ masterConn, toConn, isExecute }) {
   const toCountAfter = await toSettingsColl.countDocuments();
   return {
     collection: 'settings',
-    source: `MASTER_DB (${masterConn.name})`,
     fromDocs: masterSettings.length,
     skippedDeleted: 0,
     toDocs: isExecute ? toCountAfter : Math.max(toCountAfter, masterSettings.length),
@@ -886,7 +916,7 @@ async function syncSettingsFromMaster({ masterConn, toConn, isExecute }) {
 
 const MASTER_COLLECTIONS = new Set(['filters', 'settings', 'top_announcements', 'modules']);
 
-async function migrateStandardCollection({ sourceDb, targetDb, sourceLabel, collName, toColNamesSet, isExecute }) {
+async function migrateStandardCollection({ sourceDb, targetDb, sourceLabel, collName, isExecute }) {
   const fromColl = sourceDb.collection(collName);
   const totalFromCount = await fromColl.countDocuments();
   if (totalFromCount === 0) return null;
@@ -905,11 +935,7 @@ async function migrateStandardCollection({ sourceDb, targetDb, sourceLabel, coll
   );
 
   const toColl = targetDb.collection(collName);
-  let uniqueIndexes = [];
-  if (toColNamesSet.has(collName)) {
-    const idxs = await toColl.indexes();
-    uniqueIndexes = idxs.filter((i) => i.unique);
-  }
+  const uniqueIndexes = await getUniqueIndexes(toColl);
 
   const ctx = {
     usedSlugs: collName === 'products' ? new Set() : null,
@@ -931,33 +957,13 @@ async function migrateStandardCollection({ sourceDb, targetDb, sourceLabel, coll
     processed++;
 
     if (batchDocs.length >= 250) {
-      totalConflictsResolved += await resolveUniqueConflicts(toColl, batchDocs, uniqueIndexes, isExecute);
-      if (isExecute) {
-        const ops = batchDocs.map((d) => ({
-          replaceOne: {
-            filter: { _id: d._id },
-            replacement: d,
-            upsert: true,
-          },
-        }));
-        await toColl.bulkWrite(ops, { ordered: false });
-      }
+      totalConflictsResolved += await flushBatchWithRecovery(toColl, batchDocs, uniqueIndexes, isExecute);
       batchDocs = [];
     }
   }
 
   if (batchDocs.length > 0) {
-    totalConflictsResolved += await resolveUniqueConflicts(toColl, batchDocs, uniqueIndexes, isExecute);
-    if (isExecute) {
-      const ops = batchDocs.map((d) => ({
-        replaceOne: {
-          filter: { _id: d._id },
-          replacement: d,
-          upsert: true,
-        },
-      }));
-      await toColl.bulkWrite(ops, { ordered: false });
-    }
+    totalConflictsResolved += await flushBatchWithRecovery(toColl, batchDocs, uniqueIndexes, isExecute);
   }
 
   const toCountAfter = await toColl.countDocuments();
@@ -996,11 +1002,12 @@ async function main() {
     throw new Error('FROM_DB and TO_DB must point to different databases so FROM_DB is never modified.');
   }
 
+  const willSyncMaster = Boolean(masterUri && Array.from(MASTER_COLLECTIONS).some((name) => !targetCollection || targetCollection === name));
   console.log(`\n======================================================`);
   console.log(`🚀 DATABASE SCHEMA MIGRATION & AUDIT TOOL`);
   console.log(`Mode: ${isExecute ? '⚡ LIVE EXECUTION' : '🔍 DRY RUN (Preview only, no DB writes)'}`);
   console.log(`Strategy: 📦 CROSS-DB (FROM_DB [read-only] -> TO_DB [write])`);
-  if (masterUri) console.log(`Master Sync: 🎛️  MASTER_DB [read-only] -> TO_DB (filters, settings, top_announcements, modules)`);
+  if (willSyncMaster) console.log(`Master Sync: 🎛️  MASTER_DB [read-only] -> TO_DB (filters, settings, top_announcements, modules)`);
   if (targetCollection) console.log(`Target Collection: ${targetCollection}`);
   console.log(`======================================================\n`);
 
@@ -1013,9 +1020,8 @@ async function main() {
   const toDb = toConn.db;
 
   const allFromCols = (await fromDb.listCollections().toArray()).map((c) => c.name).sort();
-  const toColNamesSet = new Set((await toDb.listCollections().toArray()).map((c) => c.name));
 
-  const diffReport = [];
+  const summaryRows = [];
   let migratedCategoriesPreview = [];
 
   for (const collName of allFromCols) {
@@ -1028,14 +1034,13 @@ async function main() {
       targetDb: toDb,
       sourceLabel: `FROM_DB (${fromConn.name})`,
       collName,
-      toColNamesSet,
       isExecute,
     });
     if (result) {
       if (result.previewCategories.length > 0) {
         migratedCategoriesPreview = result.previewCategories;
       }
-      diffReport.push(result.summary);
+      summaryRows.push(result.summary);
     }
   }
 
@@ -1054,10 +1059,9 @@ async function main() {
           targetDb: toDb,
           sourceLabel: `MASTER_DB (${masterConn.name})`,
           collName: 'top_announcements',
-          toColNamesSet,
           isExecute,
         });
-        if (res) diffReport.push(res.summary);
+        if (res) summaryRows.push(res.summary);
       }
       if (shouldSyncMasterCol('modules')) {
         const res = await migrateStandardCollection({
@@ -1065,10 +1069,9 @@ async function main() {
           targetDb: toDb,
           sourceLabel: `MASTER_DB (${masterConn.name})`,
           collName: 'modules',
-          toColNamesSet,
           isExecute,
         });
-        if (res) diffReport.push(res.summary);
+        if (res) summaryRows.push(res.summary);
       }
       if (shouldSyncMasterCol('filters')) {
         const filterSummary = await syncFiltersFromMaster({
@@ -1077,7 +1080,7 @@ async function main() {
           fallbackCategories: migratedCategoriesPreview,
           isExecute,
         });
-        diffReport.push(filterSummary);
+        summaryRows.push(filterSummary);
       }
       if (shouldSyncMasterCol('settings')) {
         const settingsSummary = await syncSettingsFromMaster({
@@ -1085,7 +1088,7 @@ async function main() {
           toConn,
           isExecute,
         });
-        diffReport.push(settingsSummary);
+        summaryRows.push(settingsSummary);
       }
     } finally {
       await masterConn.close();
@@ -1095,150 +1098,15 @@ async function main() {
   console.log(`\n======================================================`);
   console.log(`📊 MIGRATION SUMMARY`);
   console.log(`======================================================`);
-  diffReport.forEach((r) => {
+  summaryRows.forEach((r) => {
     console.log(
       `[${r.collection.padEnd(24)}] FROM(active): ${String(r.fromDocs).padStart(4)} | Skipped(del): ${String(r.skippedDeleted).padStart(3)} | TO: ${String(r.toDocs).padStart(4)} | __v cleaned: ${String(r.vCount).padStart(4)} | Top-level audit moved: ${String(r.topAuditCount).padStart(4)}${r.conflictsResolved ? ` | Conflicts resolved: ${r.conflictsResolved}` : ''}`
     );
   });
 
-  generateMarkdownReport(diffReport, {
-    isExecuted: isExecute,
-    fromDbName: fromConn.name,
-    toDbName: toConn.name,
-    masterDbName: masterUri ? masterUri.split('/').pop().split('?')[0] : null,
-  });
-
   await fromConn.close();
   await toConn.close();
   console.log(`\nDone. Execution completed.\n`);
-}
-
-function generateMarkdownReport(diffReport, info) {
-  const reportPath = path.join(__dirname, '..', '..', 'SCHEMA_MIGRATION_DIFF_REPORT.md');
-  const totalV = diffReport.reduce((acc, r) => acc + r.vCount, 0);
-  const totalAudit = diffReport.reduce((acc, r) => acc + r.topAuditCount, 0);
-  const totalDocs = diffReport.reduce((acc, r) => acc + r.fromDocs, 0);
-  const totalSkipped = diffReport.reduce((acc, r) => acc + r.skippedDeleted, 0);
-
-  let md = `# Database Schema Migration & Differences Report
-
-Generated on: \`${new Date().toISOString()}\`  
-Status: **${info.isExecuted ? 'EXECUTED (Target Database Updated)' : 'DRY RUN (Preview Only)'}**  
-Mode: **Cross-DB Migration (\`${info.fromDbName}\` [Read-Only] ➔ \`${info.toDbName}\`)**  
-
----
-
-## Executive Summary
-
-1. **Source Protection (\`FROM_DB\` & \`MASTER_DB\`)**:
-   - \`${info.fromDbName}\` (\`FROM_DB\`) and ${info.masterDbName ? `\`${info.masterDbName}\` (\`MASTER_DB\`)` : '`MASTER_DB`'} were opened strictly for **read-only** traversal. Zero writes, updates, or deletions were performed on source databases.
-2. **Soft-Delete Filtering & Cleanup**:
-   - **${totalSkipped}** records with \`isDeleted: true\` in \`FROM_DB\` were **skipped** and not migrated to \`TO_DB\`.
-   - Top-level \`isDeleted\` (\`isDeleted: false\`) was stripped from all migrated records (soft deletion is represented by \`meta.deletedAt: null\`).
-3. **Top-Level Audit Fields Moved to \`meta\`**:
-   - Across **${totalAudit}** documents that had top-level \`createdAt\`, \`createdBy\`, \`updatedAt\`, or \`updatedBy\`, values were moved into \`meta\` (\`meta.createdAt\`, \`meta.createdBy\`, \`meta.updatedAt\`, \`meta.updatedBy\`) and **removed from the top level**.
-4. **Version Key Cleanup (\`__v\`)**:
-   - \`__v\` was removed from **${totalV}** records (0 remaining in target).
-5. **Third-Party & Cloudflare Media Safety**:
-   - **Zero** media files deleted. All Cloudflare R2 / CDN image URLs and keys are fully preserved.
-6. **Mapped vs Extra Field Handling**:
-   - Legacy top-level fields mapped into nested/renamed model fields (e.g., \`title\`, \`sku\`, \`description\`, \`gstPercentage\`, \`baseMetalWeight\`, \`baseLabourCharge\`, \`certificateCharge\`, \`otherAmountPercentage\`, \`displayPrice\`, \`category\`, \`menuItem\`, \`size\`, \`metalColors\`, \`gender\`, \`position\`, \`user\`, \`rating\`, \`comment\`, \`images\`, etc.) are **removed from the top level**.
-   - Genuinely extra database fields missing from the latest Mongoose schemas (e.g., \`birthMonth\`, \`densityFactor\`, \`purity\`, \`video\`, etc.) are retained at the top level (while \`featured\` & \`subType\` are skipped from \`products\`, and \`subTypes\` is skipped from \`categories\`).
-7. **Product Slugs & Schema Mapping (${totalDocs} active source records migrated)**:
-   - \`products\`: Set \`productType: "gold"\` & \`isOrnate: false\`; mapped \`status\` (\`active\` ➔ \`approved\`, \`inactive\` ➔ \`draft\`); converted \`promoBanner\` strings to MongoDB \`ObjectId\`; generated unique \`basicInfo.slug\` from \`title\`; mapped \`basicInfo\`, \`pricing\`, \`specifications\`, \`categoryIds\`, \`menuItemIds\`, \`sizeIds\`, \`metalColorIds\`, \`variants\`, stone rows (\`centerDiamondRows\`, \`sideDiamondRows\`, \`colorStoneRows\`, \`sideColorStoneRows\`), \`colorImages\`, and \`meta\`; removed mapped legacy fields plus \`featured\` and \`subType\` from top level and subdocuments.
-
----
-
-## Collection Details & Differences
-
-| Collection | \`FROM_DB\` Active | Skipped (\`isDeleted: true\`) | \`TO_DB\` Docs | \`__v\` Removed | Top-Level Audit Moved | Unique Conflicts Resolved | Key Differences & Transformations |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-`;
-
-  diffReport.forEach((r) => {
-    let diffNotes = '';
-    if (r.collection === 'products') {
-      diffNotes =
-        'Set `productType: "gold"`, `isOrnate: false`; mapped `status` (`active`->`approved`, `inactive`->`draft`); converted `promoBanner` to `ObjectId[]`; mapped `basicInfo` (unique `slug`), `pricing`, `specifications`, `*Ids`, `variants`, stone rows, `colorImages`; removed mapped legacy keys plus `featured` & `subType`; moved audit to `meta`; removed `__v` & `isDeleted`; kept `birthMonth`.';
-    } else if (r.collection === 'banners') {
-      diffNotes =
-        'Mapped `category`, `type`, `position`, `mediaType` to `display` & `image`; removed mapped top-level keys; moved audit to `meta`; removed `__v` & `isDeleted`; kept `video`.';
-    } else if (r.collection === 'categories') {
-      diffNotes =
-        'Generated `slug`; normalized `images` & `sizeChart` keys; mapped `images` to `promoBanners`; set `sizingConfig`, `order`; removed `subTypes`; moved audit to `meta`; removed `__v` & `isDeleted`.';
-    } else if (r.collection === 'reviews') {
-      diffNotes =
-        'Mapped `user`, `title`, `rating`, `comment`, `images` to `customer`, `review`, `image`; removed mapped top-level keys; moved audit to `meta`; removed `__v`.';
-    } else if (r.collection === 'sizes') {
-      diffNotes =
-        'Mapped `category` to `categoryId` & removed top-level `category`; moved audit to `meta`; removed `__v` & `isDeleted`; kept `subType`.';
-    } else if (r.collection === 'metal_purities') {
-      diffNotes =
-        'Set `order: 0`; moved `createdAt` to `meta` & removed top-level; removed `__v`; preserved `densityFactor`, `purity`.';
-    } else if (r.collection === 'metal_colors') {
-      diffNotes =
-        'Normalized `colorCode`/`colorCodeEnd`; moved `createdAt` to `meta` & removed top-level; removed `__v`.';
-    } else if (r.collection === 'birthstones') {
-      diffNotes =
-        'Normalized `image.key`; set `order: 0`; moved `createdAt`/`updatedAt` to `meta` & removed top-level; removed `__v`.';
-    } else if (r.collection.includes('diamond_price') || r.collection === 'gold_prices') {
-      diffNotes =
-        'Moved top-level `createdAt`/`updatedAt`/`updatedBy` to `meta` & removed top-level; removed `__v`; preserved legacy fields.';
-    } else if (r.collection.startsWith('diamond_')) {
-      diffNotes =
-        'Normalized `image` structure; moved `createdAt`/`updatedAt` to `meta` & removed top-level; removed `__v`.';
-    } else if (r.collection === 'instagram_posts') {
-      diffNotes =
-        'Mapped `isActive` (`true`->`approved`, `false`->`draft`) to `status` and `position` to `order`; removed `isActive` & `position`; moved audit to `meta`; removed `__v`.';
-    } else if (r.collection === 'custom_inquiries') {
-      diffNotes =
-        'Mapped `name`/`email`/`phoneNumber*` to `customer` and `stoneType`/`jewelryType`/`metalType`/`budget`/`comments` to `requirements`; normalized `referenceImages`; removed mapped top-level keys; moved audit to `meta`; removed `__v`.';
-    } else if (r.collection === 'users') {
-      diffNotes = 'Ensured `ownerId: null` default; verified `meta`; removed `__v`.';
-    } else if (r.collection === 'modules') {
-      diffNotes =
-        'Synced from `MASTER_DB` (`new-neirah`); resolved any `slug` `_id` conflicts in `TO_DB`; verified `meta` & removed `__v`.';
-    } else if (r.collection === 'top_announcements') {
-      diffNotes =
-        'Synced from `MASTER_DB` (`new-neirah`); verified `meta` & removed `__v` / `isDeleted`.';
-    } else if (r.collection === 'filters') {
-      diffNotes =
-        'Synced from `MASTER_DB` (`new-neirah`); rebuilt `categoryConfigs` with `TO_DB` category `_id`s & `slug`s (preserving `priceRanges` & slug config matching).';
-    } else if (r.collection === 'settings') {
-      diffNotes =
-        'Synced from `MASTER_DB` (`new-neirah`); normalized image keys, cleaned `trustBadges`, validated `currentThemeId` against `TO_DB.themes`, ensured `meta`.';
-    } else {
-      diffNotes =
-        'Copied & verified schema alignment; moved any top-level audit fields to `meta`; removed `__v`.';
-    }
-
-    md += `| \`${r.collection}\` | ${r.fromDocs} | ${r.skippedDeleted} | ${r.toDocs} | ${r.vCount} | ${r.topAuditCount} | ${r.conflictsResolved} | ${diffNotes} |\n`;
-  });
-
-  md += `\n---
-
-## Usage in the Future
-
-Script location: \`src/scripts/migrateSchemaToLatest.js\`
-
-\`\`\`bash
-# 1. Dry-run preview (reads FROM_DB, checks TO_DB, writes nothing)
-node src/scripts/migrateSchemaToLatest.js --dry-run
-
-# 2. Execute full migration (FROM_DB -> TO_DB, plus filters, settings, top_announcements & modules from MASTER_DB)
-node src/scripts/migrateSchemaToLatest.js --execute
-
-# 3. Migrate or sync a single collection only
-node src/scripts/migrateSchemaToLatest.js --execute --collection=products
-node src/scripts/migrateSchemaToLatest.js --execute --collection=filters
-node src/scripts/migrateSchemaToLatest.js --execute --collection=settings
-node src/scripts/migrateSchemaToLatest.js --execute --collection=top_announcements
-node src/scripts/migrateSchemaToLatest.js --execute --collection=modules
-\`\`\`
-`;
-
-  fs.writeFileSync(reportPath, md, 'utf8');
-  console.log(`\n📄 Generated Markdown diff report at: ${reportPath}`);
 }
 
 if (require.main === module) {

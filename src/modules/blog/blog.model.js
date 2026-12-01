@@ -37,6 +37,10 @@ const basicInfoSchema = new mongoose.Schema(
       trim: true,
       default: 'Admin',
     },
+    views: {
+      type: Number,
+      default: 0,
+    },
   },
   { _id: false }
 );
@@ -100,10 +104,6 @@ const blogSchema = new mongoose.Schema(
     showInHomepage: {
       type: Boolean,
       default: true,
-    },
-    views: {
-      type: Number,
-      default: 0,
     },
   },
   {

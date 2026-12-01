@@ -2,7 +2,7 @@ const Setting = require('./setting.model');
 const topAnnouncementService = require('../topAnnouncement/topAnnouncement.service');
 
 const STOREFRONT_SETTING_FIELDS =
-  '-_id businessDetails logoImage mobileLogoImage certificateImage loginModalImage trustBadges themeColors socialProof socialMedia topAnnouncement birthstones currency otpSettings footerLinks';
+  '-_id businessDetails logoImage mobileLogoImage certificateImage loginModalImage trustBadges themeColors socialProof socialMedia topAnnouncement birthstones currency store otpSettings footerLinks';
 
 const normalizeFooterLinksColumn = (links = [], { activeOnly = false } = {}) =>
   (Array.isArray(links) ? links : [])
@@ -79,6 +79,9 @@ class SettingService {
       currency: {
         showOnStorefront: setting.currency?.showOnStorefront !== false,
       },
+      store: {
+        showOnStorefront: setting.store?.showOnStorefront !== false,
+      },
       topAnnouncement: {
         isEnabled: Boolean(announcement?.isEnabled ?? setting.topAnnouncement?.isEnabled),
         autoplayInterval: announcement?.autoplayInterval ?? setting.topAnnouncement?.autoplayInterval ?? 4000,
@@ -111,6 +114,7 @@ class SettingService {
         'topAnnouncement',
         'birthstones',
         'currency',
+        'store',
         'otpSettings',
         'footerLinks',
       ];

@@ -1,6 +1,7 @@
 const BlogCategory = require('./blogCategory.model');
 const { escapeRegex } = require('../../utils/string');
 const ApiError = require('../../utils/ApiError');
+const { assertNotReferenced } = require('../../utils/referenceCheck');
 const { getPagination, getPaginationMeta } = require('../../utils/pagination');
 
 class BlogCategoryService {
@@ -129,6 +130,7 @@ class BlogCategoryService {
 
     // ------------------------------- delete blog category ----------------------------
   async delete(id) {
+    await assertNotReferenced('BlogCategory', id, 'Blog Category');
     const item = await BlogCategory.findOneAndUpdate(
       { _id: id, 'meta.deletedAt': null },
       { $set: { status: 'inactive', 'meta.deletedAt': new Date() } },
@@ -147,6 +149,8 @@ class BlogCategoryService {
     if (!Array.isArray(ids) || ids.length === 0) {
       throw new ApiError(400, 'Please provide an array of category IDs to delete');
     }
+
+    await assertNotReferenced('BlogCategory', ids, 'Blog Category');
 
     const result = await BlogCategory.updateMany(
       { _id: { $in: ids } },

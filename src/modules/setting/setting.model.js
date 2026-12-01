@@ -256,6 +256,15 @@ const settingSchema = new mongoose.Schema(
       },
     },
 
+    // Store Locator Display Settings
+    store: {
+      _id: false,
+      showOnStorefront: {
+        type: Boolean,
+        default: true,
+      },
+    },
+
     // OTP Verification & Security Settings
     otpSettings: {
       _id: false,

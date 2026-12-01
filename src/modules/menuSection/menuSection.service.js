@@ -4,6 +4,7 @@ const Category = require('../category/category.model');
 const requireParent = require('../../utils/menuParents');
 const MenuSection = require('./menuSection.model');
 const ApiError = require('../../utils/ApiError');
+const { assertNotReferenced } = require('../../utils/referenceCheck');
 const { getPagination, getPaginationMeta } = require('../../utils/pagination');
 
 class MenuSectionService {
@@ -106,6 +107,7 @@ class MenuSectionService {
 
   // ------------------------------- delete menu section ----------------------------
   async delete(id) {
+    await assertNotReferenced('MenuSection', id, 'Menu Section');
     const item = await MenuSection.findOneAndUpdate(
       { _id: id },
       { $set: { status: 'inactive', 'meta.deletedAt': new Date() } },

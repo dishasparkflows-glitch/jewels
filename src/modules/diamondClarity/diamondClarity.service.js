@@ -1,6 +1,7 @@
 const DiamondClarity = require('./diamondClarity.model');
 const { escapeRegex } = require('../../utils/string');
 const ApiError = require('../../utils/ApiError');
+const { assertNotReferenced } = require('../../utils/referenceCheck');
 const { getPagination, getPaginationMeta } = require('../../utils/pagination');
 
 class DiamondClarityService {
@@ -89,6 +90,7 @@ class DiamondClarityService {
 
   // ------------------------------- delete diamond clarity ----------------------------
   async delete(id) {
+    await assertNotReferenced('DiamondClarity', id, 'Diamond Clarity');
     const item = await DiamondClarity.findOneAndUpdate(
       { _id: id },
       { $set: { status: 'inactive', 'meta.deletedAt': new Date() } },
@@ -107,6 +109,8 @@ class DiamondClarityService {
     if (!Array.isArray(ids) || ids.length === 0) {
       throw new ApiError(400, 'Please provide an array of diamond clarity IDs to delete');
     }
+
+    await assertNotReferenced('DiamondClarity', ids, 'Diamond Clarity');
 
     const result = await DiamondClarity.updateMany(
       { _id: { $in: ids } },

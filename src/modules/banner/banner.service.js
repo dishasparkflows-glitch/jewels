@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 const { escapeRegex } = require('../../utils/string');
 const Banner = require('./banner.model');
 const ApiError = require('../../utils/ApiError');
+const { assertNotReferenced } = require('../../utils/referenceCheck');
 const { getPagination, getPaginationMeta } = require('../../utils/pagination');
 
 class BannerService {
@@ -306,6 +307,7 @@ class BannerService {
 
   // ------------------------------- delete banner ----------------------------
   async delete(id) {
+    await assertNotReferenced('Banner', id, 'Banner');
     const banner = await Banner.findOneAndUpdate(
       { _id: id },
       { $set: { status: 'inactive', 'meta.deletedAt': new Date() } },
@@ -324,6 +326,8 @@ class BannerService {
     if (!Array.isArray(ids) || ids.length === 0) {
       throw new ApiError(400, 'Please provide an array of banner IDs to delete');
     }
+
+    await assertNotReferenced('Banner', ids, 'Banner');
 
     const result = await Banner.updateMany(
       { _id: { $in: ids } },

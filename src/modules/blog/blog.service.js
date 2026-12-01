@@ -38,7 +38,7 @@ class BlogService {
   async getBySlug(slug) {
     const item = await Blog.findOneAndUpdate(
       { 'basicInfo.slug': slug, 'meta.deletedAt': null },
-      { $inc: { views: 1 } },
+      { $inc: { 'basicInfo.views': 1 } },
       { returnDocument: 'after' }
     )
       .populate('blogCategory', 'name slug')
@@ -141,9 +141,20 @@ class BlogService {
       }
     }
 
+    const updateDoc = { ...data };
+    if (updateDoc.basicInfo && typeof updateDoc.basicInfo === 'object') {
+      const basicInfoObj = updateDoc.basicInfo;
+      delete updateDoc.basicInfo;
+      Object.entries(basicInfoObj).forEach(([key, val]) => {
+        if (val !== undefined) {
+          updateDoc[`basicInfo.${key}`] = val;
+        }
+      });
+    }
+
     const item = await Blog.findOneAndUpdate(
       { _id: id, 'meta.deletedAt': null },
-      { $set: data },
+      { $set: updateDoc },
       { returnDocument: 'after', runValidators: true }
     )
       .populate('blogCategory', 'name slug')

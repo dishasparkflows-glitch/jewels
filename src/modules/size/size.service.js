@@ -2,6 +2,7 @@ const Size = require('./size.model');
 const { escapeRegex } = require('../../utils/string');
 require('../category/category.model');
 const ApiError = require('../../utils/ApiError');
+const { assertNotReferenced } = require('../../utils/referenceCheck');
 const { getPagination, getPaginationMeta } = require('../../utils/pagination');
 
 class SizeService {
@@ -129,6 +130,7 @@ class SizeService {
     if (!Array.isArray(ids) || ids.length === 0) {
       throw new ApiError(400, 'ids array is required for bulk delete');
     }
+    await assertNotReferenced('Size', ids, 'Size');
     const result = await Size.updateMany(
       { _id: { $in: ids } },
       { $set: { status: 'inactive', 'meta.deletedAt': new Date() } }
@@ -142,6 +144,7 @@ class SizeService {
 
   // ------------------------------- delete size ----------------------------
   async delete(id) {
+    await assertNotReferenced('Size', id, 'Size');
     const item = await Size.findOneAndUpdate(
       { _id: id },
       { $set: { status: 'inactive', 'meta.deletedAt': new Date() } },

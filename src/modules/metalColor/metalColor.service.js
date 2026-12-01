@@ -1,6 +1,7 @@
 const MetalColor = require('./metalColor.model');
 const { escapeRegex } = require('../../utils/string');
 const ApiError = require('../../utils/ApiError');
+const { assertNotReferenced } = require('../../utils/referenceCheck');
 const { getPagination, getPaginationMeta } = require('../../utils/pagination');
 
 class MetalColorService {
@@ -89,6 +90,7 @@ class MetalColorService {
 
   // ------------------------------- delete metal color ----------------------------
   async delete(id) {
+    await assertNotReferenced('MetalColor', id, 'Metal Color');
     const item = await MetalColor.findOneAndUpdate(
       { _id: id },
       { $set: { status: 'inactive', 'meta.deletedAt': new Date() } },
@@ -107,6 +109,8 @@ class MetalColorService {
     if (!Array.isArray(ids) || ids.length === 0) {
       throw new ApiError(400, 'Please provide an array of metal color IDs to delete');
     }
+
+    await assertNotReferenced('MetalColor', ids, 'Metal Color');
 
     const result = await MetalColor.updateMany(
       { _id: { $in: ids } },

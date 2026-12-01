@@ -1,6 +1,7 @@
 const GemstoneType = require('./gemstoneType.model');
 const { escapeRegex } = require('../../utils/string');
 const ApiError = require('../../utils/ApiError');
+const { assertNotReferenced } = require('../../utils/referenceCheck');
 const { getPagination, getPaginationMeta } = require('../../utils/pagination');
 
 class GemstoneTypeService {
@@ -102,6 +103,7 @@ class GemstoneTypeService {
 
   // ------------------------------- delete gemstone type ----------------------------
   async delete(id) {
+    await assertNotReferenced('GemstoneType', id, 'Gemstone Type');
     const item = await GemstoneType.findOneAndUpdate(
       { _id: id },
       { $set: { status: 'inactive', 'meta.deletedAt': new Date() } },
@@ -120,6 +122,8 @@ class GemstoneTypeService {
     if (!Array.isArray(ids) || ids.length === 0) {
       throw new ApiError(400, 'Please provide an array of gemstone type IDs to delete');
     }
+
+    await assertNotReferenced('GemstoneType', ids, 'Gemstone Type');
 
     const result = await GemstoneType.updateMany(
       { _id: { $in: ids } },

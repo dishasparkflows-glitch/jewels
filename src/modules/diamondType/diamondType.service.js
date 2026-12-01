@@ -1,6 +1,7 @@
 const DiamondType = require('./diamondType.model');
 const { escapeRegex } = require('../../utils/string');
 const ApiError = require('../../utils/ApiError');
+const { assertNotReferenced } = require('../../utils/referenceCheck');
 const { getPagination, getPaginationMeta } = require('../../utils/pagination');
 
 class DiamondTypeService {
@@ -89,6 +90,7 @@ class DiamondTypeService {
 
   // ------------------------------- delete diamond type ----------------------------
   async delete(id) {
+    await assertNotReferenced('DiamondType', id, 'Diamond Type');
     const item = await DiamondType.findOneAndUpdate(
       { _id: id },
       { $set: { status: 'inactive', 'meta.deletedAt': new Date() } },
@@ -107,6 +109,8 @@ class DiamondTypeService {
     if (!Array.isArray(ids) || ids.length === 0) {
       throw new ApiError(400, 'Please provide an array of diamond type IDs to delete');
     }
+
+    await assertNotReferenced('DiamondType', ids, 'Diamond Type');
 
     const result = await DiamondType.updateMany(
       { _id: { $in: ids } },

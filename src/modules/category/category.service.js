@@ -3,6 +3,7 @@ const { escapeRegex } = require('../../utils/string');
 const MenuSection = require('../menuSection/menuSection.model');
 const MenuItem = require('../menuItem/menuItem.model');
 const ApiError = require('../../utils/ApiError');
+const { assertNotReferenced } = require('../../utils/referenceCheck');
 const { getPagination, getPaginationMeta } = require('../../utils/pagination');
 
 const id = (value) => String(value?._id || value);
@@ -188,6 +189,7 @@ class CategoryService {
 
   // ------------------------------- delete category ----------------------------
   async delete(id) {
+    await assertNotReferenced('Category', id, 'Category');
     const item = await Category.findOneAndUpdate(
       { _id: id },
       { $set: { status: 'inactive', 'meta.deletedAt': new Date() } },

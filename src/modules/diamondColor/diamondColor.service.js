@@ -1,6 +1,7 @@
 const DiamondColor = require('./diamondColor.model');
 const { escapeRegex } = require('../../utils/string');
 const ApiError = require('../../utils/ApiError');
+const { assertNotReferenced } = require('../../utils/referenceCheck');
 const { getPagination, getPaginationMeta } = require('../../utils/pagination');
 
 class DiamondColorService {
@@ -89,6 +90,7 @@ class DiamondColorService {
 
   // ------------------------------- delete diamond color ----------------------------
   async delete(id) {
+    await assertNotReferenced('DiamondColor', id, 'Diamond Color');
     const item = await DiamondColor.findOneAndUpdate(
       { _id: id },
       { $set: { status: 'inactive', 'meta.deletedAt': new Date() } },
@@ -107,6 +109,8 @@ class DiamondColorService {
     if (!Array.isArray(ids) || ids.length === 0) {
       throw new ApiError(400, 'Please provide an array of diamond color IDs to delete');
     }
+
+    await assertNotReferenced('DiamondColor', ids, 'Diamond Color');
 
     const result = await DiamondColor.updateMany(
       { _id: { $in: ids } },

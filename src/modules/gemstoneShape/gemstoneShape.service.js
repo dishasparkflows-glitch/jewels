@@ -1,6 +1,7 @@
 const GemstoneShape = require('./gemstoneShape.model');
 const { escapeRegex } = require('../../utils/string');
 const ApiError = require('../../utils/ApiError');
+const { assertNotReferenced } = require('../../utils/referenceCheck');
 const { getPagination, getPaginationMeta } = require('../../utils/pagination');
 
 class GemstoneShapeService {
@@ -102,6 +103,7 @@ class GemstoneShapeService {
 
   // ------------------------------- delete gemstone shape ----------------------------
   async delete(id) {
+    await assertNotReferenced('GemstoneShape', id, 'Gemstone Shape');
     const item = await GemstoneShape.findOneAndUpdate(
       { _id: id },
       { $set: { status: 'inactive', 'meta.deletedAt': new Date() } },
@@ -120,6 +122,8 @@ class GemstoneShapeService {
     if (!Array.isArray(ids) || ids.length === 0) {
       throw new ApiError(400, 'Please provide an array of gemstone shape IDs to delete');
     }
+
+    await assertNotReferenced('GemstoneShape', ids, 'Gemstone Shape');
 
     const result = await GemstoneShape.updateMany(
       { _id: { $in: ids } },

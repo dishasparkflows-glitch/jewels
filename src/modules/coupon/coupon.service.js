@@ -1,6 +1,7 @@
 const Coupon = require('./coupon.model');
 const { escapeRegex } = require('../../utils/string');
 const ApiError = require('../../utils/ApiError');
+const { assertNotReferenced } = require('../../utils/referenceCheck');
 const { getPagination, getPaginationMeta } = require('../../utils/pagination');
 
 class CouponService {
@@ -210,6 +211,7 @@ class CouponService {
     if (!Array.isArray(ids) || ids.length === 0) {
       throw new ApiError(400, 'ids array is required for bulk delete');
     }
+    await assertNotReferenced('Coupon', ids, 'Coupon');
     const result = await Coupon.updateMany(
       { _id: { $in: ids } },
       { $set: { status: 'inactive', 'meta.deletedAt': new Date() } }
@@ -223,6 +225,7 @@ class CouponService {
 
   // ------------------------------- delete coupon ----------------------------
   async delete(id) {
+    await assertNotReferenced('Coupon', id, 'Coupon');
     const coupon = await Coupon.findOneAndUpdate(
       { _id: id },
       { $set: { status: 'inactive', 'meta.deletedAt': new Date() } },

@@ -1,6 +1,7 @@
 const MetalPurity = require('./metalPurity.model');
 const { escapeRegex } = require('../../utils/string');
 const ApiError = require('../../utils/ApiError');
+const { assertNotReferenced } = require('../../utils/referenceCheck');
 const { getPagination, getPaginationMeta } = require('../../utils/pagination');
 
 class MetalPurityService {
@@ -104,6 +105,7 @@ class MetalPurityService {
 
   // ------------------------------- delete metal purity ----------------------------
   async delete(id) {
+    await assertNotReferenced('MetalPurity', id, 'Metal Purity');
     const item = await MetalPurity.findOneAndUpdate(
       { _id: id },
       { $set: { status: 'inactive', 'meta.deletedAt': new Date() } },
@@ -122,6 +124,8 @@ class MetalPurityService {
     if (!Array.isArray(ids) || ids.length === 0) {
       throw new ApiError(400, 'Please provide an array of metal purity IDs to delete');
     }
+
+    await assertNotReferenced('MetalPurity', ids, 'Metal Purity');
 
     const result = await MetalPurity.updateMany(
       { _id: { $in: ids } },

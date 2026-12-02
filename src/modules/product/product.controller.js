@@ -112,7 +112,7 @@ class ProductController {
 
   // ------------------------------- get product by sku or tag ----------------------------
   getBySkuOrTag = catchAsync(async (req, res) => {
-    const product = await productService.getBySkuOrTag(req.params.code, req.user?._id);
+    const product = await productService.getBySkuOrTag(req.params.code, req.user?._id, req.query);
     ApiResponse.success(res, product, 'Product retrieved successfully');
   });
 

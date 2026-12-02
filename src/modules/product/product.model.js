@@ -226,25 +226,28 @@ const productSchema = new mongoose.Schema(
           key: String,
           mediaType: { type: String, default: 'image' },
         }],
-        vtoImage: {
-          url: String,
-          key: String,
-        },
         variantIcon: {
           url: String,
           key: String,
         },
-        vtoCategory: {
-          type: String,
-          enum: ['hand', 'neck', 'ear', 'wrist', 'none'],
-          default: 'none',
-        },
-        vtoConfig: {
-          top: { type: Number, default: 50 },
-          left: { type: Number, default: 50 },
-          scale: { type: Number, default: 100 },
-          clipBottom: { type: Number, default: 0 },
-          rotation: { type: Number, default: 0 },
+        vto: {
+          _id: false,
+          vtoImage: {
+            url: String,
+            key: String,
+          },
+          vtoCategory: {
+            type: String,
+            enum: ['hand', 'neck', 'ear', 'wrist', 'none'],
+            default: 'none',
+          },
+          vtoConfig: {
+            top: { type: Number, default: 50 },
+            left: { type: Number, default: 50 },
+            scale: { type: Number, default: 100 },
+            clipBottom: { type: Number, default: 0 },
+            rotation: { type: Number, default: 0 },
+          },
         },
       }],
       default: undefined,

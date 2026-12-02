@@ -164,6 +164,27 @@ const withColorStatuses = (product) => {
   return product;
 };
 
+const sanitizeSingleMediaField = (value) => {
+  if (!value) return undefined;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed ? { url: trimmed, key: '' } : undefined;
+  }
+  if (typeof value === 'object') {
+    let url = value.url;
+    while (url && typeof url === 'object') {
+      url = url.url;
+    }
+    if (typeof url === 'string' && url.trim()) {
+      return {
+        url: url.trim(),
+        key: typeof value.key === 'string' ? value.key : '',
+      };
+    }
+  }
+  return undefined;
+};
+
 // Sanitize and validate colorImages entries for database persistence
 // ------------------------------- sanitize color images ----------------------------
 const sanitizeColorImages = (colorImages) => {
@@ -186,48 +207,27 @@ const sanitizeColorImages = (colorImages) => {
 
     // Sanitize variantIcon to prevent nested objects or empty invalid values
     if (item.variantIcon) {
-      if (typeof item.variantIcon === 'string') {
-        const trimmed = item.variantIcon.trim();
-        item.variantIcon = trimmed ? { url: trimmed, key: '' } : undefined;
-      } else if (typeof item.variantIcon === 'object') {
-        let vUrl = item.variantIcon.url;
-        while (vUrl && typeof vUrl === 'object') {
-          vUrl = vUrl.url;
-        }
-        if (typeof vUrl === 'string' && vUrl.trim()) {
-          item.variantIcon = {
-            url: vUrl.trim(),
-            key: typeof item.variantIcon.key === 'string' ? item.variantIcon.key : '',
-          };
-        } else {
-          delete item.variantIcon;
-        }
+      const sanitizedIcon = sanitizeSingleMediaField(item.variantIcon);
+      if (sanitizedIcon) {
+        item.variantIcon = sanitizedIcon;
       } else {
         delete item.variantIcon;
       }
     }
 
-    // Sanitize vtoImage
-    if (item.vtoImage) {
-      if (typeof item.vtoImage === 'string') {
-        const trimmed = item.vtoImage.trim();
-        item.vtoImage = trimmed ? { url: trimmed, key: '' } : undefined;
-      } else if (typeof item.vtoImage === 'object') {
-        let vUrl = item.vtoImage.url;
-        while (vUrl && typeof vUrl === 'object') {
-          vUrl = vUrl.url;
-        }
-        if (typeof vUrl === 'string' && vUrl.trim()) {
-          item.vtoImage = {
-            url: vUrl.trim(),
-            key: typeof item.vtoImage.key === 'string' ? item.vtoImage.key : '',
-          };
+    // Sanitize vto.vtoImage
+    if (item.vto && typeof item.vto === 'object') {
+      if (item.vto.vtoImage) {
+        const sanitizedVtoImg = sanitizeSingleMediaField(item.vto.vtoImage);
+        if (sanitizedVtoImg) {
+          item.vto = { ...item.vto, vtoImage: sanitizedVtoImg };
         } else {
-          delete item.vtoImage;
+          const { vtoImage: _removed, ...restVto } = item.vto;
+          item.vto = restVto;
         }
-      } else {
-        delete item.vtoImage;
       }
+    } else if (item.vto !== undefined) {
+      delete item.vto;
     }
 
     // Sanitize images
@@ -660,8 +660,35 @@ const formatHomeProduct = (p) => {
   return formatStorefrontProduct(p);
 };
 
+const pickStorefrontVariant = (variants, selectedAttributes = {}) => {
+  if (!Array.isArray(variants) || variants.length === 0) return null;
+  if (!selectedAttributes || Object.keys(selectedAttributes).length === 0) {
+    return variants[0];
+  }
+
+  return (
+    variants.find((v) => {
+      if (selectedAttributes.metalPurity && v.metalPurity !== selectedAttributes.metalPurity) {
+        return false;
+      }
+      if (selectedAttributes.metalColor && v.metalColor && v.metalColor !== selectedAttributes.metalColor) {
+        return false;
+      }
+      if (selectedAttributes.caratWeight !== undefined && selectedAttributes.caratWeight !== '') {
+        const ct = Number(v.centerDiamondWeight || v.caratWeight || 0);
+        if (ct !== Number(selectedAttributes.caratWeight)) return false;
+      }
+      if (selectedAttributes.diamondQuality) {
+        const q = [v.diamondColor || '', v.diamondClarity || ''].filter(Boolean).join(' · ');
+        if (q !== selectedAttributes.diamondQuality) return false;
+      }
+      return true;
+    }) || null
+  );
+};
+
 // ------------------------------- format storefront product detail ----------------------------
-const formatStorefrontProductDetail = (p) => {
+const formatStorefrontProductDetail = (p, options = {}) => {
   if (!p) return null;
 
   const title = p.basicInfo?.title || '';
@@ -800,6 +827,62 @@ const formatStorefrontProductDetail = (p) => {
     : [];
 
   const centerDiamondRows = Array.isArray(p.centerDiamondRows) ? p.centerDiamondRows : [];
+  const isColorStone =
+    p.stoneConfigType === 'colorStone' ||
+    (Array.isArray(p.colorStoneRows) && p.colorStoneRows.length > 0) ||
+    variants.some((v) => Number(v.colorStoneWeight || 0) > 0 || Number(v.colorStoneCost || 0) > 0);
+  const hasSideColorStone =
+    p.sideStoneConfigType === 'sideColorStone' ||
+    p.sideStoneConfigType === 'both' ||
+    (Array.isArray(p.sideColorStoneRows) && p.sideColorStoneRows.length > 0) ||
+    variants.some((v) => Number(v.sideColorStoneWeight || 0) > 0 || Number(v.sideColorStoneCost || 0) > 0);
+  const isCenterDriven = isColorStone
+    ? true
+    : (Array.isArray(p.centerDiamondRows) && p.centerDiamondRows.length === 0)
+      ? false
+      : (centerDiamondRows.length > 0 ||
+         variants.some((v) => Number(v.centerDiamondWeight) > 0 && Number(v.centerDiamondCost || 0) > 0));
+
+  const puritySet = new Set();
+  const caratSet = new Set();
+  const qualitySet = new Set();
+  let detectedDiamondType = 'Lab Grown Diamond';
+
+  for (const v of variants) {
+    if (v.metalPurity) puritySet.add(v.metalPurity);
+    const ct = isCenterDriven
+      ? Number(v.centerDiamondWeight || v.colorStoneWeight || v.caratWeight || 0)
+      : Number(v.centerDiamondWeight || v.colorStoneWeight || 0);
+    if (ct > 0) caratSet.add(ct);
+    const q = [v.diamondColor || '', v.diamondClarity || ''].filter(Boolean).join(' · ');
+    if (q) qualitySet.add(q);
+    if (v.diamondType) detectedDiamondType = v.diamondType;
+  }
+
+  if (Array.isArray(p.metalPurityIds)) {
+    for (const mp of p.metalPurityIds) {
+      const mpName = typeof mp === 'object' ? mp?.name : mp;
+      if (mpName && typeof mpName === 'string' && !/^[a-f0-9]{24}$/i.test(mpName)) {
+        puritySet.add(mpName);
+      }
+    }
+  }
+
+  const variantOptions = {
+    purities: Array.from(puritySet),
+    carats: Array.from(caratSet).sort((a, b) => a - b),
+    qualities: Array.from(qualitySet),
+    diamondType: detectedDiamondType,
+    isCenterDriven,
+    hasColorStone: isColorStone,
+    hasSideColorStone,
+  };
+
+  let responseVariants = variants;
+  if (!options.includeAllVariants && variants.length > 0) {
+    const matched = pickStorefrontVariant(variants, options.selectedAttributes);
+    responseVariants = matched ? [matched] : [];
+  }
 
   return {
     _id: p._id,
@@ -841,7 +924,8 @@ const formatStorefrontProductDetail = (p) => {
     sideStoneConfigType: p.sideStoneConfigType || 'sideDiamond',
     sideColorStoneRows: Array.isArray(p.sideColorStoneRows) ? p.sideColorStoneRows : [],
     sideDiamondRows: Array.isArray(p.sideDiamondRows) ? p.sideDiamondRows : [],
-    variants,
+    variantOptions,
+    variants: responseVariants,
     demoMetrics: {
       soldCount: Number(p.demoMetrics?.soldCount ?? 0),
       reviewCount: Number(p.demoMetrics?.reviewCount ?? 0),

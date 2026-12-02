@@ -381,15 +381,30 @@ class ProductService {
   }
 
   // ------------------------------- get product by sku or tag ----------------------------
-  async getBySkuOrTag(code, userId = null) {
+  async getBySkuOrTag(code, userId = null, query = {}) {
     this.refreshCalculatedPrices({ background: true });
     const product = await resolveProductByCodeOrId(code, getProductPopulateOptions());
     if (!product) {
       throw new ApiError(404, `Product with SKU/Tag "${code}" not found`);
     }
 
+    let selectedAttributes = {};
+    if (query.selectedAttributes) {
+      if (typeof query.selectedAttributes === 'string') {
+        try {
+          const parsed = JSON.parse(query.selectedAttributes);
+          if (parsed && typeof parsed === 'object') selectedAttributes = parsed;
+        } catch (_) {}
+      } else if (typeof query.selectedAttributes === 'object') {
+        selectedAttributes = query.selectedAttributes;
+      }
+    }
+
     const enriched = await this._enrichProductDetail(product, userId);
-    return formatStorefrontProductDetail(enriched);
+    return formatStorefrontProductDetail(enriched, {
+      selectedAttributes,
+      includeAllVariants: String(query.includeAllVariants || '').toLowerCase() === 'true',
+    });
   }
 
   // ------------------------------- get all products ----------------------------

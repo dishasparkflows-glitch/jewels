@@ -298,9 +298,21 @@ const transformers = {
             };
           });
         }
-        if (ciObj.vtoImage) {
-          const normVto = normalizeMediaObject(ciObj.vtoImage);
-          ciObj.vtoImage = { url: normVto.url, key: normVto.key };
+        const rawVto = {
+          ...(ciObj.vtoImage ? { vtoImage: ciObj.vtoImage } : {}),
+          ...(ciObj.vtoCategory !== undefined ? { vtoCategory: ciObj.vtoCategory } : {}),
+          ...(ciObj.vtoConfig !== undefined ? { vtoConfig: ciObj.vtoConfig } : {}),
+          ...(ciObj.vto && typeof ciObj.vto === 'object' ? ciObj.vto : {}),
+        };
+        delete ciObj.vtoImage;
+        delete ciObj.vtoCategory;
+        delete ciObj.vtoConfig;
+        if (rawVto.vtoImage) {
+          const normVto = normalizeMediaObject(rawVto.vtoImage);
+          rawVto.vtoImage = { url: normVto.url, key: normVto.key };
+        }
+        if (Object.keys(rawVto).length > 0) {
+          ciObj.vto = rawVto;
         }
         if (ciObj.variantIcon) {
           const normIcon = normalizeMediaObject(ciObj.variantIcon);

@@ -254,6 +254,15 @@ const settingSchema = new mongoose.Schema(
       },
     },
 
+    // Featured In Publication Logos Visibility Settings
+    featuredIn: {
+      _id: false,
+      showOnStorefront: {
+        type: Boolean,
+        default: true,
+      },
+    },
+
     // Currency Switcher Display Settings
     currency: {
       _id: false,
@@ -292,9 +301,144 @@ const settingSchema = new mongoose.Schema(
         type: [footerLinkSchema],
         default: [],
       },
+      support: {
+        type: [footerLinkSchema],
+        default: [],
+      },
       policies: {
         type: [footerLinkSchema],
         default: [],
+      },
+    },
+
+    // Footer Section Titles & Visibility Configuration
+    footerConfig: {
+      _id: false,
+      brandTitle: {
+        type: String,
+        trim: true,
+        default: 'Explore',
+      },
+      supportTitle: {
+        type: String,
+        trim: true,
+        default: 'Customer Care',
+      },
+      categoriesTitle: {
+        type: String,
+        trim: true,
+        default: 'Categories',
+      },
+      policiesTitle: {
+        type: String,
+        trim: true,
+        default: 'Our Policies',
+      },
+      tagline: {
+        type: String,
+        trim: true,
+        default: 'Fine lab-grown & natural diamond jewellery crafted with ethical precision.',
+      },
+      showCategories: {
+        type: Boolean,
+        default: true,
+      },
+      showContactInfo: {
+        type: Boolean,
+        default: true,
+      },
+      showSocialLinks: {
+        type: Boolean,
+        default: true,
+      },
+      showNewsletter: {
+        type: Boolean,
+        default: true,
+      },
+      showAppLinks: {
+        type: Boolean,
+        default: true,
+      },
+      showPaymentBadges: {
+        type: Boolean,
+        default: true,
+      },
+      copyrightText: {
+        type: String,
+        trim: true,
+        default: '',
+      },
+    },
+
+    // Newsletter Welcome Coupon Configuration
+    newsletter: {
+      _id: false,
+      enableWelcomeCoupon: {
+        type: Boolean,
+        default: false,
+      },
+      welcomeCouponCode: {
+        type: String,
+        trim: true,
+        uppercase: true,
+        default: '',
+      },
+    },
+
+    // Storefront Seasonal / Festive Particle Effects (Snow, Sparkles, Petals, Custom)
+    seasonalEffect: {
+      _id: false,
+      enabled: {
+        type: Boolean,
+        default: false,
+      },
+      type: {
+        type: String,
+        trim: true,
+        lowercase: true,
+        default: 'snow',
+      },
+      shape: {
+        type: String,
+        trim: true,
+        lowercase: true,
+        default: '',
+      },
+      presetId: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'SeasonalEffect',
+        default: null,
+      },
+      customSymbol: {
+        type: String,
+        trim: true,
+        maxlength: 16,
+        default: '❄',
+      },
+      customImageUrl: {
+        type: String,
+        trim: true,
+        default: '',
+      },
+      intensity: {
+        type: String,
+        enum: ['low', 'medium', 'high'],
+        default: 'medium',
+      },
+      speed: {
+        type: String,
+        enum: ['slow', 'normal', 'fast'],
+        default: 'normal',
+      },
+      color: {
+        type: String,
+        trim: true,
+        default: '#8b77f2',
+      },
+      scope: {
+        type: String,
+        enum: ['home', 'all'],
+        default: 'home',
       },
     },
   },

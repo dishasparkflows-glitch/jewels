@@ -2,7 +2,22 @@ const Setting = require('./setting.model');
 const topAnnouncementService = require('../topAnnouncement/topAnnouncement.service');
 
 const STOREFRONT_SETTING_FIELDS =
-  '-_id selectedFrontend businessDetails logoImage mobileLogoImage certificateImage loginModalImage trustBadges themeColors socialProof socialMedia topAnnouncement birthstones currency store otpSettings footerLinks';
+  '-_id selectedFrontend seasonalEffect businessDetails logoImage mobileLogoImage certificateImage loginModalImage trustBadges themeColors socialProof socialMedia topAnnouncement birthstones featuredIn currency store otpSettings footerLinks footerConfig';
+
+const DEFAULT_FOOTER_CONFIG = {
+  brandTitle: 'Explore',
+  supportTitle: 'Customer Care',
+  categoriesTitle: 'Categories',
+  policiesTitle: 'Our Policies',
+  tagline: 'Fine lab-grown & natural diamond jewellery crafted with ethical precision.',
+  showCategories: true,
+  showContactInfo: true,
+  showSocialLinks: true,
+  showNewsletter: true,
+  showAppLinks: true,
+  showPaymentBadges: true,
+  copyrightText: '',
+};
 
 const normalizeFooterLinksColumn = (links = [], { activeOnly = false } = {}) =>
   (Array.isArray(links) ? links : [])
@@ -22,6 +37,9 @@ const normalizeFooterLinksPayload = (footerLinks = {}, options = {}) => {
   const result = {};
   if (footerLinks.brand !== undefined || options.includeEmptyColumns) {
     result.brand = normalizeFooterLinksColumn(footerLinks.brand, options);
+  }
+  if (footerLinks.support !== undefined || options.includeEmptyColumns) {
+    result.support = normalizeFooterLinksColumn(footerLinks.support, options);
   }
   if (footerLinks.policies !== undefined || options.includeEmptyColumns) {
     result.policies = normalizeFooterLinksColumn(footerLinks.policies, options);
@@ -70,12 +88,37 @@ class SettingService {
     return {
       ...setting,
       selectedFrontend: setting.selectedFrontend || 'frontend-a',
+      seasonalEffect: {
+        enabled: setting.seasonalEffect?.enabled === true,
+        type: setting.seasonalEffect?.type || 'snow',
+        shape: setting.seasonalEffect?.shape || '',
+        presetId: setting.seasonalEffect?.presetId || null,
+        customSymbol: setting.seasonalEffect?.customSymbol || '❄',
+        customImageUrl: setting.seasonalEffect?.customImageUrl || '',
+        intensity: setting.seasonalEffect?.intensity || 'medium',
+        speed: setting.seasonalEffect?.speed || 'normal',
+        color: setting.seasonalEffect?.color || '#8b77f2',
+        scope: 'home',
+      },
       footerLinks: normalizeFooterLinksPayload(setting.footerLinks || {}, {
         activeOnly: true,
         includeEmptyColumns: true,
       }),
+      footerConfig: {
+        ...DEFAULT_FOOTER_CONFIG,
+        ...(setting.footerConfig || {}),
+        showCategories: setting.footerConfig?.showCategories !== false,
+        showContactInfo: setting.footerConfig?.showContactInfo !== false,
+        showSocialLinks: setting.footerConfig?.showSocialLinks !== false,
+        showNewsletter: setting.footerConfig?.showNewsletter !== false,
+        showAppLinks: setting.footerConfig?.showAppLinks !== false,
+        showPaymentBadges: setting.footerConfig?.showPaymentBadges !== false,
+      },
       birthstones: {
         showOnStorefront: setting.birthstones?.showOnStorefront === true,
+      },
+      featuredIn: {
+        showOnStorefront: setting.featuredIn?.showOnStorefront !== false,
       },
       currency: {
         showOnStorefront: setting.currency?.showOnStorefront !== false,
@@ -123,10 +166,14 @@ class SettingService {
         'mediaCompression',
         'topAnnouncement',
         'birthstones',
+        'featuredIn',
         'currency',
         'store',
         'otpSettings',
         'footerLinks',
+        'footerConfig',
+        'newsletter',
+        'seasonalEffect',
       ];
 
       subdocFields.forEach((field) => {

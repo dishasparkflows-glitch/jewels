@@ -269,6 +269,20 @@ const SYSTEM_MODULES = [
     apiPrefixes: ['/cust-jewellery-before-after'],
   },
   {
+    id: 'seasonal-effects',
+    title: 'Seasonal Effects',
+    group: 'Storefront & Promotions',
+    path: '/seasonal-effects',
+    apiPrefixes: ['/seasonal-effects', '/upload'],
+  },
+  {
+    id: 'featured-in',
+    title: 'Featured In',
+    group: 'Storefront & Promotions',
+    path: '/featured-in',
+    apiPrefixes: ['/featured-in', '/settings', '/upload'],
+  },
+  {
     id: 'gallery',
     title: 'Media Gallery',
     group: 'Content & Social',
@@ -295,6 +309,13 @@ const SYSTEM_MODULES = [
     group: 'Content & Social',
     path: '/instagram-posts',
     apiPrefixes: ['/instagram-posts'],
+  },
+  {
+    id: 'newsletter',
+    title: 'Newsletter Subscribers',
+    group: 'Content & Social',
+    path: '/newsletter',
+    apiPrefixes: ['/newsletter'],
   },
   {
     id: 'blogs',
@@ -361,7 +382,7 @@ const SYSTEM_MODULES = [
     title: 'Settings',
     group: 'Analytics & Administration',
     path: '/settings',
-    apiPrefixes: ['/settings'],
+    apiPrefixes: ['/settings', '/seasonal-effects'],
   },
 ];
 

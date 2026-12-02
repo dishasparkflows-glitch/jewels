@@ -75,9 +75,13 @@ async function resolveProductByCodeOrId(codeOrId, populateOptions = null) {
 async function getWishlistSet(userId) {
   if (!userId) return new Set();
   try {
-    const wishlist = await Wishlist.findOne({ userId, 'meta.deletedAt': null }).select('productIds').lean();
-    if (!wishlist?.productIds || !Array.isArray(wishlist.productIds)) return new Set();
-    return new Set(wishlist.productIds.map((p) => String(p._id || p)));
+    const wishlist = await Wishlist.findOne({ userId }).select('items').lean();
+    if (!Array.isArray(wishlist?.items)) return new Set();
+    return new Set(
+      wishlist.items
+        .filter((item) => item?.refId && (!item.itemType || item.itemType === 'product'))
+        .map((item) => String(item.refId))
+    );
   } catch {
     return new Set();
   }

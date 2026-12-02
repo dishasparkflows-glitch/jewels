@@ -188,7 +188,11 @@ function calculateProductPricing(product, masters) {
     }
   }
 
-  const purities = (product.metalPurityIds || []).map((value) =>
+  const rawPurityIds = (Array.isArray(product.metalPurityIds) && product.metalPurityIds.length > 0)
+    ? product.metalPurityIds
+    : [...new Set((product.variants || []).map((v) => id(v?.metalPurityId)).filter(Boolean))];
+
+  const purities = rawPurityIds.map((value) =>
     masters.purities.find((p) => id(p) === id(value))
   );
   if (!purities.length || purities.some((p) => !p))

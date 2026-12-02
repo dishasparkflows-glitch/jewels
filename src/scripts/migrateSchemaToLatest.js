@@ -75,6 +75,12 @@ function generateSlug(text) {
     .replace(/^-+|-+$/g, '');
 }
 
+function toObjectId(val) {
+  if (!val) return null;
+  if (val instanceof mongoose.Types.ObjectId) return val;
+  return mongoose.isValidObjectId(val) ? new mongoose.Types.ObjectId(String(val)) : val;
+}
+
 // Normalizes { url, key } without deleting any media
 function normalizeMediaObject(media) {
   if (!media) return { url: '', key: '' };
@@ -350,9 +356,14 @@ const transformers = {
   banners: (doc) => {
     doc.content = doc.content || { title: '', description: '' };
     const curDisplay = doc.display || {};
+    const categoryId = toObjectId(
+      curDisplay.categoryId !== undefined ? curDisplay.categoryId : doc.category || null
+    );
     doc.display = {
-      categoryId: curDisplay.categoryId !== undefined ? curDisplay.categoryId : doc.category || null,
-      menuItemIds: curDisplay.menuItemIds || undefined,
+      categoryId,
+      ...(Array.isArray(curDisplay.menuItemIds)
+        ? { menuItemIds: curDisplay.menuItemIds.map(toObjectId) }
+        : {}),
       type: curDisplay.type || doc.type || 'herobanner',
       platform: curDisplay.platform || 'web',
       order: curDisplay.order !== undefined ? curDisplay.order : Number(doc.position) || 0,
@@ -372,6 +383,21 @@ const transformers = {
         key: normM.key,
         mediaType: normM.mediaType || 'image',
       };
+    }
+    if (Array.isArray(doc.collectionImages)) {
+      doc.collectionImages = doc.collectionImages
+        .filter((img) => img && img.url)
+        .map((img, idx) => {
+          const normTile = normalizeMediaObject(img);
+          const tileCatId = toObjectId(img.categoryId);
+          return {
+            _id: toObjectId(img._id) || new mongoose.Types.ObjectId(),
+            ...(tileCatId ? { categoryId: tileCatId } : {}),
+            url: normTile.url,
+            key: normTile.key,
+            order: img.order !== undefined && img.order !== null ? Number(img.order) : idx + 1,
+          };
+        });
     }
     delete doc.category;
     delete doc.type;
@@ -716,40 +742,17 @@ async function flushBatchWithRecovery(toColl, batchDocs, uniqueIndexes, isExecut
   return conflicts;
 }
 
-const SLUG_ALIASES = {
-  'pendant-and-necklaces': ['pendant-and-necklaces', 'pendant', 'pendants', 'necklaces'],
-  'bangles-bracelets': ['bangles-bracelets', 'bracelets', 'bangles'],
-  collection: ['collection', 'collections', 'silver-collection'],
-};
-
-function findMasterCategoryConfig(masterConfigs = [], toCategory) {
-  const slug = String(toCategory.slug || '').toLowerCase().trim();
-  if (!slug) return null;
-
-  const candidates = SLUG_ALIASES[slug] || [slug];
-  for (const candidate of candidates) {
-    const match = masterConfigs.find(
-      (c) => String(c.categorySlug || '').toLowerCase().trim() === candidate
-    );
-    if (match) return match;
-  }
-  return null;
-}
-
 function mapFilterForTarget(masterFilter, toCategories) {
   const doc = { ...masterFilter };
-  const masterConfigs = Array.isArray(doc.categoryConfigs) ? doc.categoryConfigs : [];
 
-  doc.categoryConfigs = toCategories.map((cat) => {
-    const matched = findMasterCategoryConfig(masterConfigs, cat);
-    return {
-      categoryId: cat._id,
-      categorySlug: cat.slug || '',
-      enabled: matched ? matched.enabled !== false : true,
-      order: matched && matched.order !== undefined ? matched.order : doc.order ?? 0,
-      customTitle: matched && matched.customTitle ? String(matched.customTitle) : '',
-    };
-  });
+  // Include all active TO_DB categories enabled by default
+  doc.categoryConfigs = toCategories.map((cat, idx) => ({
+    categoryId: cat._id,
+    categorySlug: cat.slug || '',
+    enabled: true,
+    order: idx + 1,
+    customTitle: '',
+  }));
 
   const originalId = doc._id;
   delete doc._id;
@@ -928,6 +931,88 @@ async function syncSettingsFromMaster({ masterConn, toConn, isExecute }) {
 
 const MASTER_COLLECTIONS = new Set(['filters', 'settings', 'top_announcements', 'modules']);
 
+// Merges legacy per-image collectionbanner docs into one entry with `collectionImages`
+function consolidateCollectionBanners(transformedBanners) {
+  const collectionDocs = [];
+  const otherDocs = [];
+
+  for (const doc of transformedBanners) {
+    if (doc.display?.type === 'collectionbanner') {
+      collectionDocs.push(doc);
+    } else {
+      otherDocs.push(doc);
+    }
+  }
+
+  if (collectionDocs.length === 0) {
+    return { docs: transformedBanners, mergedBannerId: null, sourceCollectionCount: 0, tileCount: 0 };
+  }
+
+  collectionDocs.sort(
+    (a, b) =>
+      Number(a.display?.order ?? 0) - Number(b.display?.order ?? 0) ||
+      String(a._id).localeCompare(String(b._id))
+  );
+
+  const primary = collectionDocs[0];
+  const mergedTiles = [];
+
+  for (const doc of collectionDocs) {
+    if (Array.isArray(doc.collectionImages) && doc.collectionImages.length > 0) {
+      for (const tile of doc.collectionImages) {
+        if (!tile?.url) continue;
+        const tileCatId = toObjectId(tile.categoryId ?? doc.display?.categoryId);
+        mergedTiles.push({
+          _id: toObjectId(tile._id) || new mongoose.Types.ObjectId(),
+          ...(tileCatId ? { categoryId: tileCatId } : {}),
+          url: tile.url,
+          key: tile.key || '',
+          order: Number(tile.order ?? mergedTiles.length + 1) || mergedTiles.length + 1,
+        });
+      }
+    } else if (doc.image?.url) {
+      const tileCatId = toObjectId(doc.display?.categoryId);
+      mergedTiles.push({
+        _id: toObjectId(doc._id) || new mongoose.Types.ObjectId(),
+        ...(tileCatId ? { categoryId: tileCatId } : {}),
+        url: doc.image.url,
+        key: doc.image.key || '',
+        order: Number(doc.display?.order) || mergedTiles.length + 1,
+      });
+    }
+  }
+
+  mergedTiles.sort((a, b) => a.order - b.order);
+
+  const primaryCategoryId = toObjectId(primary.display?.categoryId);
+  const consolidated = {
+    _id: primary._id,
+    content: {
+      title: primary.content?.title || 'Collection Banner',
+      description: primary.content?.description || '',
+    },
+    display: {
+      categoryId: primaryCategoryId || null,
+      ...(Array.isArray(primary.display?.menuItemIds)
+        ? { menuItemIds: primary.display.menuItemIds }
+        : {}),
+      type: 'collectionbanner',
+      platform: primary.display?.platform || 'web',
+      order: 1,
+    },
+    collectionImages: mergedTiles,
+    status: primary.status || 'active',
+    meta: primary.meta,
+  };
+
+  return {
+    docs: [...otherDocs, consolidated],
+    mergedBannerId: consolidated._id,
+    sourceCollectionCount: collectionDocs.length,
+    tileCount: mergedTiles.length,
+  };
+}
+
 async function migrateStandardCollection({ sourceDb, targetDb, sourceLabel, collName, isExecute }) {
   const fromColl = sourceDb.collection(collName);
   const totalFromCount = await fromColl.countDocuments();
@@ -957,6 +1042,7 @@ async function migrateStandardCollection({ sourceDb, targetDb, sourceLabel, coll
   let processed = 0;
   let totalConflictsResolved = 0;
   let batchDocs = [];
+  const allBannerDocs = collName === 'banners' ? [] : null;
   const previewCategories = [];
 
   while (await cursor.hasNext()) {
@@ -965,22 +1051,48 @@ async function migrateStandardCollection({ sourceDb, targetDb, sourceLabel, coll
     if (collName === 'categories') {
       previewCategories.push(transformed);
     }
-    batchDocs.push(transformed);
+    if (allBannerDocs) {
+      allBannerDocs.push(transformed);
+    } else {
+      batchDocs.push(transformed);
+    }
     processed++;
 
-    if (batchDocs.length >= 250) {
+    if (!allBannerDocs && batchDocs.length >= 250) {
       totalConflictsResolved += await flushBatchWithRecovery(toColl, batchDocs, uniqueIndexes, isExecute);
       batchDocs = [];
     }
   }
 
-  if (batchDocs.length > 0) {
+  let consolidatedInfo = '';
+  let plannedBannerCount = null;
+  if (allBannerDocs) {
+    const { docs, mergedBannerId, sourceCollectionCount, tileCount } =
+      consolidateCollectionBanners(allBannerDocs);
+    plannedBannerCount = docs.length;
+
+    if (mergedBannerId) {
+      if (isExecute) {
+        await toColl.deleteMany({
+          'display.type': 'collectionbanner',
+          _id: { $ne: mergedBannerId },
+        });
+      }
+      consolidatedInfo = ` Consolidated ${sourceCollectionCount} collectionbanner docs -> 1 doc (${tileCount} collectionImages tiles).`;
+    }
+
+    for (let i = 0; i < docs.length; i += 250) {
+      const slice = docs.slice(i, i + 250);
+      totalConflictsResolved += await flushBatchWithRecovery(toColl, slice, uniqueIndexes, isExecute);
+    }
+  } else if (batchDocs.length > 0) {
     totalConflictsResolved += await flushBatchWithRecovery(toColl, batchDocs, uniqueIndexes, isExecute);
   }
 
-  const toCountAfter = await toColl.countDocuments();
+  const toCountAfter =
+    !isExecute && plannedBannerCount !== null ? plannedBannerCount : await toColl.countDocuments();
   console.log(
-    `  -> Processed ${processed} docs (skipped ${skippedDeletedCount} deleted).${totalConflictsResolved ? ` Unique conflicts resolved: ${totalConflictsResolved}.` : ''}`
+    `  -> Processed ${processed} docs (skipped ${skippedDeletedCount} deleted).${consolidatedInfo}${totalConflictsResolved ? ` Unique conflicts resolved: ${totalConflictsResolved}.` : ''}`
   );
 
   return {
@@ -1130,4 +1242,5 @@ if (require.main === module) {
 
 module.exports = {
   transformDocument,
+  consolidateCollectionBanners,
 };

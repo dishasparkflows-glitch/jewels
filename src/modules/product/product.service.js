@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 const Product = require('./product.model');
 const Setting = require('../setting/setting.model');
+const VTOMaster = require('../vtoMaster/vtoMaster.model');
 const ProductGroup = require('../productGroup/productGroup.model');
 const productGroupService = require('../productGroup/productGroup.service');
 const HomeSection = require('../homeSection/homeSection.model');
@@ -272,7 +273,29 @@ class ProductService {
   _invalidateProductCaches() {
     this._lastPricingRefreshAt = 0;
     this._certCache = null;
+    this._vtoCache = null;
     return redisClient.deleteByPattern('products:*').catch(() => {});
+  }
+
+  async _getCachedVtoMap() {
+    const now = Date.now();
+    if (this._vtoCache && now - this._vtoCache.at < 60_000) {
+      return this._vtoCache.value;
+    }
+    const masters = await VTOMaster.find({ status: 'active', 'meta.deletedAt': null })
+      .select('bodyPart lightImage darkImage')
+      .lean();
+    const value = masters.reduce((acc, master) => {
+      if (master.bodyPart) {
+        acc[master.bodyPart] = {
+          lightImage: master.lightImage || null,
+          darkImage: master.darkImage || null,
+        };
+      }
+      return acc;
+    }, {});
+    this._vtoCache = { value, at: now };
+    return value;
   }
 
   async _getCachedCertificateImage() {
@@ -377,7 +400,14 @@ class ProductService {
     if (options?.mode === 'admin') {
       return withColorStatuses(product);
     }
-    return this._enrichProductDetail(product, userId);
+    const [enriched, vtoMap] = await Promise.all([
+      this._enrichProductDetail(product, userId),
+      this._getCachedVtoMap(),
+    ]);
+    if (options?.mode === 'storefront') {
+      return formatStorefrontProductDetail(enriched, { vtoMap });
+    }
+    return enriched;
   }
 
   // ------------------------------- get product by sku or tag ----------------------------
@@ -400,10 +430,14 @@ class ProductService {
       }
     }
 
-    const enriched = await this._enrichProductDetail(product, userId);
+    const [enriched, vtoMap] = await Promise.all([
+      this._enrichProductDetail(product, userId),
+      this._getCachedVtoMap(),
+    ]);
     return formatStorefrontProductDetail(enriched, {
       selectedAttributes,
       includeAllVariants: String(query.includeAllVariants || '').toLowerCase() === 'true',
+      vtoMap,
     });
   }
 

@@ -13,11 +13,13 @@ const { getPagination, getPaginationMeta } = require('../../utils/pagination');
 const { parsePriceRangeTokens } = require('../product/product.utils');
 
 const POPULATE_FIELDS = [
-  { path: 'colorId' },
-  { path: 'clarityId' },
-  { path: 'shapeId' },
-  { path: 'typeId' },
+  { path: 'colorId', select: '_id name code' },
+  { path: 'clarityId', select: '_id name code' },
+  { path: 'shapeId', select: '_id name code image.url' },
+  { path: 'typeId', select: '_id name code' },
 ];
+
+const STOREFRONT_DIAMOND_SELECT = '_id basicInfo price rate carat colorId clarityId shapeId typeId image.url demoMetrics';
 
 function getSafePopulates() {
   return POPULATE_FIELDS;
@@ -200,7 +202,10 @@ class DiamondService {
   async getBySku(sku) {
     let query = Diamond.findOne({
       'basicInfo.sku': sku.trim(),
-    });
+      'meta.deletedAt': null,
+      status: 'approved',
+      'visibility.web': { $ne: false },
+    }).select(STOREFRONT_DIAMOND_SELECT);
     const populates = getSafePopulates();
     if (populates.length > 0) {
       query = query.populate(populates);
@@ -299,6 +304,10 @@ class DiamondService {
       .skip(skip)
       .limit(limit);
 
+    if (isForWeb) {
+      findQuery = findQuery.select(STOREFRONT_DIAMOND_SELECT);
+    }
+
     const populates = getSafePopulates();
     if (populates.length > 0) {
       findQuery = findQuery.populate(populates);
@@ -328,7 +337,7 @@ class DiamondService {
     if (resolvedTypeId) filter.typeId = resolvedTypeId;
 
     return await Diamond.find(filter)
-      .select('_id basicInfo price carat rate image colorId clarityId shapeId typeId')
+      .select('_id basicInfo price carat rate image.url colorId clarityId shapeId typeId')
       .sort({ carat: 1, price: 1 })
       .lean();
   }

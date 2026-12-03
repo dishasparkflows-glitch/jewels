@@ -2,7 +2,7 @@ const Setting = require('./setting.model');
 const topAnnouncementService = require('../topAnnouncement/topAnnouncement.service');
 
 const STOREFRONT_SETTING_FIELDS =
-  '-_id selectedFrontend seasonalEffect businessDetails logoImage mobileLogoImage certificateImage loginModalImage trustBadges themeColors socialProof socialMedia topAnnouncement birthstones featuredIn currency store otpSettings footerLinks footerConfig';
+  '-_id selectedFrontend seasonalEffect businessDetails.companyName businessDetails.emailAddress businessDetails.mobileNumber businessDetails.storeAddress businessDetails.playStoreUrl businessDetails.appStoreUrl businessDetails.manufacturer businessDetails.countryOfOrigin logoImage.url mobileLogoImage.url certificateImage.url loginModalImage.url trustBadges.title trustBadges.image.url trustBadges.order themeColors socialProof socialMedia topAnnouncement birthstones featuredIn currency store otpSettings footerLinks footerConfig';
 
 const DEFAULT_FOOTER_CONFIG = {
   brandTitle: 'Explore',

@@ -56,7 +56,6 @@ class FeaturedService {
     } else {
       const clean = String(id).toLowerCase().trim();
       filter.$or = [
-        { slug: clean },
         { name: new RegExp(`^${clean}$`, 'i') },
         { name: new RegExp(`^${clean.replace(/-/g, ' ')}$`, 'i') },
       ];
@@ -65,11 +64,15 @@ class FeaturedService {
     const item = await Featured.findOne(filter)
       .populate('categoryId', 'name type slug')
       .populate('menuItemIds', 'title')
-      .populate('productIds', '_id basicInfo pricing images colorImages ornate productType isOrnate')
+      .populate(
+        'productIds',
+        '_id basicInfo pricing.salePrice pricing.mrp colorImages.images.url ornate.ornateImages.url productType isOrnate'
+      )
       .lean();
     if (!item) {
       throw new ApiError(404, 'Featured item not found');
     }
+
     const products = item.productIds || [];
     const pIds = products.map((p) => (p._id ? p._id.toString() : p.toString()));
     const populatedProducts = products.filter((p) => p && typeof p === 'object' && p._id);
@@ -101,16 +104,18 @@ class FeaturedService {
       filter.name = new RegExp(escapeRegex(queryParams.search.trim()), 'i');
     }
 
-    let query = Featured.find(filter)
-      .populate('categoryId', 'name type slug')
-      .populate('menuItemIds', 'title')
-      .populate('productIds', '_id basicInfo pricing images colorImages ornate productType isOrnate')
-      .sort({ 'display.order': 1, 'meta.createdAt': -1 })
-      .skip(skip)
-      .limit(limit);
-
     const [items, total] = await Promise.all([
-      query.lean(),
+      Featured.find(filter)
+        .populate('categoryId', 'name type slug')
+        .populate('menuItemIds', 'title')
+        .populate(
+          'productIds',
+          '_id basicInfo pricing.salePrice pricing.mrp colorImages.images.url ornate.ornateImages.url productType isOrnate'
+        )
+        .sort({ 'display.order': 1, 'meta.createdAt': -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
       Featured.countDocuments(filter),
     ]);
 
@@ -155,10 +160,10 @@ class FeaturedService {
     let query = Featured.find(filter).sort({ 'display.order': 1, name: 1 });
 
     if (isTheme) {
-      query = query.select('_id name display.type display.platform display.order image status categoryId');
+      query = query.select('_id name display.type display.platform display.order image.url status categoryId');
     } else {
       query = query
-        .select('_id name display image status categoryId productIds menuItemIds')
+        .select('_id name display image.url status categoryId productIds menuItemIds')
         .populate('categoryId', 'name type slug');
     }
 

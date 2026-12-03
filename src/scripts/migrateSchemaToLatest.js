@@ -87,8 +87,10 @@ function normalizeMediaObject(media) {
   if (typeof media === 'string') {
     return { url: media, key: extractKey(media) || '' };
   }
-  const url = media.url || '';
-  const key = media.key || media.public_id || extractKey(url) || '';
+  const url = typeof media.url === 'string' ? media.url.trim() : '';
+  const rawKey = typeof media.key === 'string' ? media.key.trim() : '';
+  const rawPublicId = typeof media.public_id === 'string' ? media.public_id.trim() : '';
+  const key = rawKey || rawPublicId || extractKey(url) || '';
   const res = { url, key };
   if (media.mediaType) res.mediaType = media.mediaType;
   if (media.title) res.title = media.title;

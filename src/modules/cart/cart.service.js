@@ -10,7 +10,7 @@ const ApiError = require('../../utils/ApiError');
 const cartPopulateOptions = [
   {
     path: 'items.refId',
-    select: 'basicInfo pricing colorImages ornate images categoryIds productType variants centerDiamondRows sku title description price rate carat image status colorId clarityId shapeId typeId',
+    select: 'basicInfo.title basicInfo.slug basicInfo.sku pricing.mrp pricing.salePrice pricing.calculatedPrice pricing.ornatePrice pricing.minPrice colorImages.images.url ornate.ornateImages.url categoryIds productType carat image.url colorId clarityId shapeId typeId',
     strictPopulate: false,
     populate: [
       { path: 'categoryIds', select: 'name', strictPopulate: false },
@@ -85,10 +85,8 @@ class CartService {
         const title = doc?.basicInfo?.title || '';
         const sku = doc?.basicInfo?.sku || '';
         const firstImg = isDiamond
-          ? (doc?.image?.url || doc?.image || '')
-          : (doc?.colorImages?.[0]?.images?.[0] ||
-            doc?.ornate?.ornateImages?.[0] ||
-            doc?.images?.[0]);
+          ? (doc?.image?.url || '')
+          : (doc?.colorImages?.[0]?.images?.[0] || doc?.ornate?.ornateImages?.[0]);
         const image = typeof firstImg === 'string' ? firstImg : firstImg?.url || '';
         const category = isDiamond ? 'Diamond' : (doc?.categoryIds?.[0]?.name || '');
         const originalPrice = isDiamond ? null : (doc?.pricing?.mrp || null);
@@ -143,7 +141,6 @@ class CartService {
           selectedMetal,
           selectedSize: sizeVal || '',
           selectedAttributes,
-          itemTotal,
           addedAt: item.addedAt,
         };
       }),

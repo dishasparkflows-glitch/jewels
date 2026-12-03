@@ -6,11 +6,28 @@ const { assertNotReferenced } = require('../../utils/referenceCheck');
 const { getPagination, getPaginationMeta } = require('../../utils/pagination');
 
 class BannerService {
-  _formatBanner(banner) {
+  _formatBanner(banner, { includeKeys = true } = {}) {
     if (!banner) return null;
     const doc = banner.toObject ? banner.toObject() : { ...banner };
     if (Array.isArray(doc.collectionImages) && doc.collectionImages.length > 0) {
-      doc.collectionImages.sort((a, b) => Number(a.order ?? 0) - Number(b.order ?? 0));
+      doc.collectionImages = [...doc.collectionImages]
+        .sort((a, b) => Number(a.order ?? 0) - Number(b.order ?? 0))
+        .map((img) => {
+          if (includeKeys) return img;
+          const { key, ...rest } = img;
+          return rest;
+        });
+    }
+    if (!includeKeys) {
+      delete doc.meta;
+      if (doc.image && typeof doc.image === 'object') {
+        const { key, ...rest } = doc.image;
+        doc.image = rest;
+      }
+      if (doc.mobileImage && typeof doc.mobileImage === 'object') {
+        const { key, ...rest } = doc.mobileImage;
+        doc.mobileImage = rest;
+      }
     }
     return doc;
   }
@@ -191,7 +208,7 @@ class BannerService {
 
     const items = await Banner.find(filter)
       .select(
-        '_id content.title display.type display.platform display.order display.categoryId image mobileImage collectionLayout collectionLayoutConfig collectionImages status'
+        '_id content.title display.type display.platform display.order display.categoryId appStoreUrl googlePlayUrl image.url image.mediaType mobileImage.url mobileImage.mediaType collectionLayout collectionLayoutConfig collectionImages._id collectionImages.categoryId collectionImages.url collectionImages.order status'
       )
       .populate('display.categoryId', 'name slug')
       .populate('collectionImages.categoryId', 'name slug')
@@ -238,7 +255,7 @@ class BannerService {
 
       if (categorySpecificOffer) {
         return {
-          banner: this._formatBanner(categorySpecificOffer),
+          banner: this._formatBanner(categorySpecificOffer, { includeKeys: false }),
         };
       }
     }
@@ -261,7 +278,7 @@ class BannerService {
 
       if (categoryBanner) {
         return {
-          banner: this._formatBanner(categoryBanner),
+          banner: this._formatBanner(categoryBanner, { includeKeys: false }),
         };
       }
     }
@@ -281,7 +298,7 @@ class BannerService {
 
     if (generalOffer) {
       return {
-        banner: this._formatBanner(generalOffer),
+        banner: this._formatBanner(generalOffer, { includeKeys: false }),
       };
     }
 

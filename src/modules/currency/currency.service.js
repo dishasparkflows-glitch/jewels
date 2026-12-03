@@ -98,7 +98,7 @@ class CurrencyService {
 
     // ------------------------------- get single currency ----------------------------
   async getOne(id) {
-    const currency = await Currency.findOne({ _id: id });
+    const currency = await Currency.findOne({ _id: id }).lean();
     if (!currency) {
       throw new ApiError(404, 'Currency not found');
     }
@@ -109,7 +109,10 @@ class CurrencyService {
   async getByCode(code) {
     const currency = await Currency.findOne({
       'currencyInfo.code': code.toUpperCase(),
-    });
+      'settings.isActive': true,
+    })
+      .select('-meta')
+      .lean();
     if (!currency) {
       throw new ApiError(404, `Currency ${code} not found`);
     }

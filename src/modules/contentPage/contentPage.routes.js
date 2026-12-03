@@ -7,7 +7,7 @@ const { ROLES } = require('../../config/constants');
 // Public storefront endpoints
 router.get('/slug/:slug', contentPageController.getBySlug);
 router.get('/by-slug/:slug', contentPageController.getBySlug);
-router.get('/public', contentPageController.getAll);
+router.get('/public', contentPageController.getPublic);
 
 // Read endpoints
 router.get('/', contentPageController.getAll);

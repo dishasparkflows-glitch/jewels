@@ -789,10 +789,6 @@ class ProductService {
           ...formatted,
           _id: raw._id,
           id: pId,
-          title: raw.basicInfo?.title || raw.title || formatted.title || '',
-          sku: raw.basicInfo?.sku || raw.sku || formatted.sku || '',
-          price: Number(raw.pricing?.salePrice || formatted.price || 0),
-          productType: raw.productType || formatted.productType || '',
           isSilver: Boolean(raw.isOrnate || String(raw.productType || '').toLowerCase() === 'silver'),
           inWishlist: wishlistedSet.has(pId),
         });
@@ -815,9 +811,7 @@ class ProductService {
           title: sec.title,
           subtitle: sec.subtitle || '',
           slug: sec.slug || '',
-          sectionKey: sec.slug || '',
           order: sec.order || 0,
-          visibility: sec.visibility,
           products: curatedProducts,
         };
       })

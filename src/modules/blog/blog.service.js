@@ -37,11 +37,12 @@ class BlogService {
     // ------------------------------- get blog post by slug ----------------------------
   async getBySlug(slug) {
     const item = await Blog.findOneAndUpdate(
-      { 'basicInfo.slug': slug, 'meta.deletedAt': null },
+      { 'basicInfo.slug': slug, 'meta.deletedAt': null, status: 'active' },
       { $inc: { 'basicInfo.views': 1 } },
       { returnDocument: 'after' }
     )
       .populate('blogCategory', 'name slug')
+      .select('-meta -image.key')
       .lean();
 
     if (!item) {
@@ -94,13 +95,17 @@ class BlogService {
       ];
     }
 
+    const listQuery = Blog.find(filter)
+      .populate('blogCategory', 'name slug')
+      .sort({ 'meta.createdAt': -1 })
+      .skip(skip)
+      .limit(limit);
+    if (queryParams.status === 'active') {
+      listQuery.select('-meta -image.key');
+    }
+
     const [items, total, totalAll, publishedCount, draftCount] = await Promise.all([
-      Blog.find(filter)
-        .populate('blogCategory', 'name slug')
-        .sort({ 'meta.createdAt': -1 })
-        .skip(skip)
-        .limit(limit)
-        .lean(),
+      listQuery.lean(),
       Blog.countDocuments(filter),
       Blog.countDocuments({ 'meta.deletedAt': null }),
       Blog.countDocuments({ 'meta.deletedAt': null, status: 'active' }),
@@ -123,6 +128,7 @@ class BlogService {
     const count = parseInt(limit, 10) || 4;
     return await Blog.find({ 'meta.deletedAt': null, status: 'active' })
       .populate('blogCategory', 'name slug')
+      .select('-meta -image.key')
       .sort({ 'meta.createdAt': -1 })
       .limit(count)
       .lean();

@@ -85,7 +85,7 @@ class FeaturedInService {
       filter.status = query.status || 'active';
     }
     return await FeaturedIn.find(filter)
-      .select('name logo status')
+      .select('name logo.url status')
       .sort({ 'meta.createdAt': 1, name: 1 })
       .lean();
   }

@@ -9,6 +9,12 @@ class ContentPageController {
     ApiResponse.created(res, null, 'Content page created successfully');
   });
 
+  // ------------------------------- get public content pages ----------------------------
+  getPublic = catchAsync(async (req, res) => {
+    const pages = await contentPageService.getPublic(req.query);
+    ApiResponse.success(res, pages, 'Content pages retrieved successfully');
+  });
+
   // ------------------------------- get all content pages ----------------------------
   getAll = catchAsync(async (req, res) => {
     const pages = await contentPageService.getAll(req.query);

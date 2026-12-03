@@ -101,7 +101,7 @@ class StoreService {
         .lean(),
       Store.countDocuments(filter),
       Store.find({})
-        .select('status location.state location.city location.area stateIcon')
+        .select('status location.state location.city location.area stateIcon.url stateIcon.key')
         .lean(),
     ]);
 
@@ -173,7 +173,7 @@ class StoreService {
     const filter = this._buildFilter({ ...queryParams, status: queryParams.status || 'active' });
 
     const items = await Store.find(filter)
-      .select('_id name slug contact location timings image stateIcon status')
+      .select('_id name slug contact location timings image.url stateIcon.url status')
       .sort({ 'location.state': 1, 'location.city': 1, 'location.area': 1, name: 1 })
       .lean();
 
@@ -188,7 +188,7 @@ class StoreService {
     }
 
     const stores = await Store.find(filter)
-      .select('location.country location.state location.city location.area stateIcon')
+      .select('location.country location.state location.city location.area stateIcon.url')
       .sort({ 'location.state': 1, 'location.city': 1, 'location.area': 1 })
       .lean();
 
@@ -261,7 +261,7 @@ class StoreService {
 
   // ------------------------------- get single store -----------------------------
   async getOne(id) {
-    const store = await Store.findById(id);
+    const store = await Store.findById(id).lean();
     if (!store) {
       throw new ApiError(404, 'Store not found');
     }
@@ -271,7 +271,9 @@ class StoreService {
   // ------------------------------- get store by slug ----------------------------
   async getBySlug(rawSlug) {
     const slug = this._slugify(rawSlug);
-    const store = await Store.findOne({ slug, status: 'active' });
+    const store = await Store.findOne({ slug, status: 'active' })
+      .select('-meta -image.key -stateIcon.key')
+      .lean();
     if (!store) {
       throw new ApiError(404, 'Store not found');
     }

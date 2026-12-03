@@ -5,8 +5,18 @@ const { authenticate, authorize } = require('../../middleware/auth.middleware');
 const { ROLES } = require('../../config/constants');
 
 // ─── Admin Endpoints ────────────────────────────────────
-router.get('/', homeSectionController.getAll);
-router.get('/:id', homeSectionController.getOne);
+router.get(
+  '/',
+  authenticate,
+  authorize(ROLES.SUPER_ADMIN, ROLES.ADMIN),
+  homeSectionController.getAll
+);
+router.get(
+  '/:id',
+  authenticate,
+  authorize(ROLES.SUPER_ADMIN, ROLES.ADMIN),
+  homeSectionController.getOne
+);
 
 router.post(
   '/',

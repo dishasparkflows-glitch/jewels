@@ -61,6 +61,24 @@ class ContentPageService {
     return await ContentPage.find(filter).sort({ order: 1, 'meta.updatedAt': -1 }).lean();
   }
 
+  // ------------------------------- get public content pages ----------------------------
+  async getPublic(query = {}) {
+    const filter = { status: { $in: ['published', 'active'] } };
+    if (query.search) {
+      const searchRegex = new RegExp(query.search.trim(), 'i');
+      filter.$or = [
+        { title: searchRegex },
+        { slug: searchRegex },
+        { 'seo.metaTitle': searchRegex },
+        { 'seo.keywords': searchRegex },
+      ];
+    }
+    return await ContentPage.find(filter)
+      .select('-meta')
+      .sort({ order: 1, 'meta.updatedAt': -1 })
+      .lean();
+  }
+
   // ------------------------------- get single content page ----------------------------
   async getOne(id) {
     const page = await ContentPage.findById(id).lean();
@@ -76,7 +94,9 @@ class ContentPageService {
     const page = await ContentPage.findOne({
       slug,
       status: { $in: ['published', 'active'] },
-    }).lean();
+    })
+      .select('-meta')
+      .lean();
 
     if (!page) {
       throw new ApiError(404, `Page with slug '${slug}' not found`);

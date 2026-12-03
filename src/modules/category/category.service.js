@@ -36,7 +36,7 @@ function buildNavigation(categories, sections, items) {
       ).map((item) => ({
         _id: item._id,
         name: item.title,
-        icon: { url: item.icon?.url || (typeof item.icon === 'string' ? item.icon : '') || item.iconUrl || '' },
+        icon: { url: item.icon?.url || '' },
       })),
     })),
   }));
@@ -64,14 +64,14 @@ function normalizeSizeChart(data) {
   delete data.sizeChartKey;
 }
 
-function sanitizePromoBanners(promoBanners) {
+function sanitizePromoBanners(promoBanners, { includeKey = true } = {}) {
   if (!Array.isArray(promoBanners)) return [];
   return promoBanners.map((pb) => ({
     _id: pb._id,
     title: pb.title || '',
     image: {
       url: pb.image?.url || '',
-      ...(pb.image?.key ? { key: pb.image.key } : {}),
+      ...(includeKey && pb.image?.key ? { key: pb.image.key } : {}),
     },
     order: pb.order !== undefined && pb.order !== null ? Number(pb.order) : 0,
   }));
@@ -100,7 +100,9 @@ class CategoryService {
       throw new ApiError(404, 'Category not found');
     }
     const doc = item.toObject ? item.toObject() : item;
-    if (doc.promoBanners) doc.promoBanners = sanitizePromoBanners(doc.promoBanners);
+    if (doc.promoBanners) {
+      doc.promoBanners = sanitizePromoBanners(doc.promoBanners);
+    }
     return doc;
   }
 
@@ -135,7 +137,9 @@ class CategoryService {
     ]);
 
     items.forEach((cat) => {
-      if (cat.promoBanners) cat.promoBanners = sanitizePromoBanners(cat.promoBanners);
+      if (cat.promoBanners) {
+        cat.promoBanners = sanitizePromoBanners(cat.promoBanners);
+      }
     });
 
     const pagination = {
@@ -157,14 +161,14 @@ class CategoryService {
     }
 
     const categories = await Category.find(filter)
-      .select('_id name status icon type slug sizingConfig order promoBanners')
+      .select('_id name status icon.url banner.url type slug sizingConfig order promoBanners')
       .collation({ locale: 'en', strength: 2 })
       .sort({ order: 1, name: 1 })
       .lean();
 
     return categories.map((cat) => {
       if (cat.promoBanners) {
-        cat.promoBanners = sanitizePromoBanners(cat.promoBanners);
+        cat.promoBanners = sanitizePromoBanners(cat.promoBanners, { includeKey: false });
       }
       return cat;
     });
@@ -224,7 +228,7 @@ class CategoryService {
       status: 'active',
       'meta.deletedAt': null,
     })
-      .select('_id menuSectionId title icon iconUrl order status')
+      .select('_id menuSectionId title icon.url order status')
       .sort({ order: 1, _id: 1 })
       .lean();
 

@@ -1,6 +1,28 @@
 const mongoose = require('mongoose');
 const ApiError = require('../../utils/ApiError');
 const { parseJsonArray, slugifyText } = require('../../utils/string');
+const { extractKey } = require('../../utils/media');
+
+const resolveMediaKey = (media, fallbackUrl = '') => {
+  if (media && typeof media === 'object') {
+    if (typeof media.key === 'string' && media.key.trim()) return media.key.trim();
+    if (typeof media.public_id === 'string' && media.public_id.trim()) return media.public_id.trim();
+  }
+  const url = fallbackUrl || (typeof media === 'string' ? media : media?.url) || '';
+  return extractKey(url) || '';
+};
+
+const normalizeDisplayMediaItem = (img) => {
+  if (!img) return null;
+  const url = typeof img === 'string' ? img : img.url;
+  if (!url) return null;
+  const mediaType = (typeof img === 'object' && img.mediaType) ? img.mediaType : 'image';
+  return {
+    url,
+    key: resolveMediaKey(img, url),
+    mediaType,
+  };
+};
 
 // ------------------------------- resolve metal color info ----------------------------
 const resolveMetalColorInfo = (cObj, p = null) => {
@@ -50,16 +72,7 @@ const withColorStatuses = (product) => {
         '';
       const resolved = resolveMetalColorInfo(ci.metalColorId, product);
 
-      const sanitizedImages = (ci.images || []).map((img) => {
-        if (!img) return null;
-        const url = typeof img === 'string' ? img : img.url;
-        if (!url) return null;
-        const mediaType = (typeof img === 'object' && img.mediaType) ? img.mediaType : 'image';
-        return {
-          url,
-          mediaType,
-        };
-      }).filter(Boolean);
+      const sanitizedImages = (ci.images || []).map(normalizeDisplayMediaItem).filter(Boolean);
 
       const item = { ...ci };
       delete item.metalColor;
@@ -82,29 +95,11 @@ const withColorStatuses = (product) => {
   }
 
   if (Array.isArray(product.ornate?.ornateImages)) {
-    product.ornate.ornateImages = product.ornate.ornateImages.map((img) => {
-      if (!img) return null;
-      const url = typeof img === 'string' ? img : img.url;
-      if (!url) return null;
-      const mediaType = (typeof img === 'object' && img.mediaType) ? img.mediaType : 'image';
-      return {
-        url,
-        mediaType,
-      };
-    }).filter(Boolean);
+    product.ornate.ornateImages = product.ornate.ornateImages.map(normalizeDisplayMediaItem).filter(Boolean);
   }
 
   if (Array.isArray(product.images)) {
-    product.images = product.images.map((img) => {
-      if (!img) return null;
-      const url = typeof img === 'string' ? img : img.url;
-      if (!url) return null;
-      const mediaType = (typeof img === 'object' && img.mediaType) ? img.mediaType : 'image';
-      return {
-        url,
-        mediaType,
-      };
-    }).filter(Boolean);
+    product.images = product.images.map(normalizeDisplayMediaItem).filter(Boolean);
   }
 
   if (Array.isArray(product.variants)) {
@@ -168,7 +163,7 @@ const sanitizeSingleMediaField = (value) => {
   if (!value) return undefined;
   if (typeof value === 'string') {
     const trimmed = value.trim();
-    return trimmed ? { url: trimmed, key: '' } : undefined;
+    return trimmed ? { url: trimmed, key: extractKey(trimmed) || '' } : undefined;
   }
   if (typeof value === 'object') {
     let url = value.url;
@@ -176,9 +171,10 @@ const sanitizeSingleMediaField = (value) => {
       url = url.url;
     }
     if (typeof url === 'string' && url.trim()) {
+      const trimmedUrl = url.trim();
       return {
-        url: url.trim(),
-        key: typeof value.key === 'string' ? value.key : '',
+        url: trimmedUrl,
+        key: resolveMediaKey(value, trimmedUrl),
       };
     }
   }
@@ -236,14 +232,14 @@ const sanitizeColorImages = (colorImages) => {
         if (!img) return null;
         if (typeof img === 'string') {
           const trimmed = img.trim();
-          return trimmed ? { url: trimmed, mediaType: 'image' } : null;
+          return trimmed ? { url: trimmed, key: extractKey(trimmed) || '', mediaType: 'image' } : null;
         }
         if (typeof img === 'object') {
           const url = typeof img.url === 'string' ? img.url.trim() : '';
           if (!url) return null;
           return {
             url,
-            key: typeof img.key === 'string' ? img.key : '',
+            key: resolveMediaKey(img, url),
             mediaType: img.mediaType || (url.endsWith('.mp4') ? 'video' : 'image'),
           };
         }
@@ -582,7 +578,7 @@ const formatStorefrontProduct = (p) => {
 
   if ((!minPrice || !maxPrice || minPrice === maxPrice) && Array.isArray(p.variants) && p.variants.length > 0) {
     const variantPrices = p.variants
-      .map((v) => Number(v.pricing?.calculatedPrice || v.pricing?.salePrice || v.salePrice || v.price || 0))
+      .map((v) => Number(v.price || 0))
       .filter((pr) => pr > 0);
     if (variantPrices.length > 0) {
       minPrice = Math.min(...variantPrices);
@@ -1085,7 +1081,7 @@ const formatStorefrontProductDetail = (p, options = {}) => {
 
   if ((!minPrice || !maxPrice || minPrice === maxPrice) && Array.isArray(p.variants) && p.variants.length > 0) {
     const variantPrices = p.variants
-      .map((v) => Number(v.pricing?.calculatedPrice || v.pricing?.salePrice || v.salePrice || v.price || 0))
+      .map((v) => Number(v.price || 0))
       .filter((pr) => pr > 0);
     if (variantPrices.length > 0) {
       minPrice = Math.min(...variantPrices);
@@ -1123,11 +1119,11 @@ const formatStorefrontProductDetail = (p, options = {}) => {
           }
         : ci.metalColorId || null;
 
-      const rawVtoCat = ci.vto?.vtoCategory || ci.vtoCategory || 'none';
+      const rawVtoCat = ci.vto?.vtoCategory;
       const vtoMaster = rawVtoCat && rawVtoCat !== 'none' ? vtoMap[rawVtoCat] : null;
-      const vtoImageObj = ci.vto?.vtoImage || ci.vtoImage || null;
-      const vtoImageUrl = typeof vtoImageObj === 'string' ? vtoImageObj.trim() : String(vtoImageObj?.url || '').trim();
-      const vtoConfig = ci.vto?.vtoConfig || ci.vtoConfig || null;
+      const vtoImageUrl = typeof ci.vto?.vtoImage === 'string'
+        ? ci.vto.vtoImage.trim()
+        : String(ci.vto?.vtoImage?.url || '').trim();
       const hasVto = Boolean(vtoImageUrl && vtoMaster?.lightImage?.url);
 
       const entry = {
@@ -1137,12 +1133,16 @@ const formatStorefrontProductDetail = (p, options = {}) => {
       };
       if (ci.variantIcon?.url) entry.variantIcon = { url: ci.variantIcon.url };
       if (hasVto) {
-        entry.vtoImage = { url: vtoImageUrl };
-        if (vtoConfig && typeof vtoConfig === 'object') entry.vtoConfig = vtoConfig;
-        entry.vtoCategory = {
-          name: rawVtoCat,
-          lightImage: { url: vtoMaster.lightImage.url },
-          ...(vtoMaster.darkImage?.url ? { darkImage: { url: vtoMaster.darkImage.url } } : {}),
+        entry.vto = {
+          vtoImage: { url: vtoImageUrl },
+          ...(ci.vto.vtoConfig && typeof ci.vto.vtoConfig === 'object'
+            ? { vtoConfig: ci.vto.vtoConfig }
+            : {}),
+          vtoCategory: {
+            name: rawVtoCat,
+            lightImage: { url: vtoMaster.lightImage.url },
+            ...(vtoMaster.darkImage?.url ? { darkImage: { url: vtoMaster.darkImage.url } } : {}),
+          },
         };
       }
       return entry;
@@ -1317,7 +1317,7 @@ const formatStorefrontProductDetail = (p, options = {}) => {
     colorImages,
     sizes: Array.isArray(p.sizeIds) && p.sizeIds.length > 0 && typeof p.sizeIds[0] === 'object'
       ? p.sizeIds.map((s) => ({ _id: String(s._id || s.id), name: s.name }))
-      : (Array.isArray(p.sizes) ? p.sizes : (Array.isArray(p.sizeIds) ? p.sizeIds : [])),
+      : (Array.isArray(p.sizeIds) ? p.sizeIds : []),
     pricing: {
       salePrice,
       mrp,
@@ -1669,11 +1669,7 @@ const formatSizeChart = (chart, categoryName = '') => {
 const extractSizeChart = async (product) => {
   if (!product) return null;
   const Category = require('../category/category.model');
-  const categories = Array.isArray(product.categoryIds)
-    ? product.categoryIds
-    : product.category
-    ? [product.category]
-    : [];
+  const categories = Array.isArray(product.categoryIds) ? product.categoryIds : [];
 
   for (const cat of categories) {
     if (cat && typeof cat === 'object') {

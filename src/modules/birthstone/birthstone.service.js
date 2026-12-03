@@ -46,7 +46,11 @@ class BirthstoneService {
   async getByMonth(month) {
     const item = await Birthstone.findOne({
       month: new RegExp(`^${month}$`, 'i'),
-    });
+      'meta.deletedAt': null,
+      status: 'active',
+    })
+      .select('-meta -image.key')
+      .lean();
     if (!item) {
       throw new ApiError(404, `Birthstone for month "${month}" not found`);
     }
@@ -101,7 +105,6 @@ class BirthstoneService {
       image: {
         url: item.image?.url || '',
       },
-      imageUrl: item.image?.url || '',
       order: item.order ?? 0,
     }));
   }

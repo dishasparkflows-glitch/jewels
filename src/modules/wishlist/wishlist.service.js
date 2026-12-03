@@ -5,7 +5,7 @@ const { formatStorefrontProduct } = require('../product/product.utils');
 
 const WISHLIST_POPULATE_CONFIG = {
   path: 'items.refId',
-  select: '_id basicInfo pricing colorImages metalColorIds productType isOrnate variants centerDiamondRows stockStatus categoryIds ornate.ornateImages title sku price carat image shapeId colorId clarityId typeId',
+  select: '_id basicInfo pricing colorImages metalColorIds productType isOrnate variants centerDiamondRows stockStatus categoryIds ornate.ornateImages price carat image.url shapeId colorId clarityId typeId',
   strictPopulate: false,
   populate: [
     { path: 'metalColorIds', select: 'name colorCode colorCodeEnd code hex', strictPopulate: false },
@@ -64,8 +64,8 @@ function formatWishlistDiamond(d) {
     itemType: 'diamond',
     productType: 'diamond',
     basicInfo: {
-      title: d.title || '',
-      slug: d.sku || String(d._id),
+      title: d.basicInfo?.title || '',
+      slug: d.basicInfo?.slug || d.basicInfo?.sku || String(d._id),
     },
     pricing: {
       salePrice: Number(d.price) || 0,

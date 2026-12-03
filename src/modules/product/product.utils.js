@@ -111,7 +111,6 @@ const withColorStatuses = (product) => {
         : (hasCenterConfig ? (v.caratWeight ?? null) : 0);
       return {
         _id: v._id,
-        pricingKey: v.pricingKey || undefined,
         sku: v.sku || '',
         combination: v.combination || '',
         price: v.price ?? null,
@@ -142,8 +141,6 @@ const withColorStatuses = (product) => {
         metalWeight: v.metalWeight ?? null,
         labourCharge: v.labourCharge ?? null,
         computedMakingCharge: v.computedMakingCharge ?? v.labourCharge ?? null,
-        certificateCharge: v.certificateCharge ?? null,
-        subtotal: v.subtotal ?? null,
         computedGst: v.computedGst ?? null,
         otherAmount: v.otherAmount ?? null,
         isCalculated: v.isCalculated ?? true,
@@ -252,7 +249,7 @@ const sanitizeColorImages = (colorImages) => {
 };
 
 const PRICING_COMPARISON_KEYS = [
-  'pricingKey', 'sku', 'combination', 'sideDiamondWeight', 'centerDiamondWeight', 'centerDiamondRate', 'certificateCharge', 'subtotal',
+  'sku', 'combination', 'sideDiamondWeight', 'centerDiamondWeight', 'centerDiamondRate',
   'price',
   'metalCost',
   'metalRate',
@@ -1023,8 +1020,6 @@ const mapStorefrontVariants = (p, metalColors = [], selectedMetalColor = '') => 
       metalRate: Number(v.metalRate || 0),
       metalWeight: Number(v.metalWeight || 0),
       labourCharge: Number(v.labourCharge ?? v.computedMakingCharge ?? 0),
-      certificateCharge: Number(v.certificateCharge ?? p.pricing?.certificateCharge ?? 0),
-      subtotal: Number(v.subtotal || 0),
       computedGst: Number(v.computedGst || 0),
       centerPieces,
       sidePieces,

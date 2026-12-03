@@ -240,16 +240,6 @@ function calculateProductPricing(product, masters) {
       400,
       'Too many variants; limit the configuration to 2,000 combinations'
     );
-  const distinctCenterQualityKeys = new Set(
-    choices
-      .filter((ch) => !ch.isColorStone)
-      .map((ch) => {
-        const st = ch.center || ch.side;
-        return st ? `${id(st.diamondColorId)}|${id(st.diamondClarityId)}` : '';
-      })
-      .filter(Boolean)
-  );
-  const hasMultipleCenterQualities = distinctCenterQualityKeys.size > 1;
 
   const seen = new Set();
   const variants = [];
@@ -292,19 +282,41 @@ function calculateProductPricing(product, masters) {
           throw new ApiError(400, 'Duplicate variant configuration combination');
         seen.add(key);
 
-        let previous = (product.variants || []).find((v) => v.pricingKey === key);
-        if (!previous && !isColorStone) {
-          const stone = center || side;
-          const legacy = (product.variants || []).filter((v) => id(v.metalPurityId) === id(purity)
-            && dimensions.every((field) => id(v[field]) === id(stone?.[field]))
-            && Number(v.caratWeight || 0) === Number(stone?.caratWeight || 0));
-          if (legacy.length > 1) throw new ApiError(400, 'Multiple saved variants match this quality. Reconcile color-specific stock before converting to purity-only variants');
-          previous = legacy[0];
-        }
-
+        const primaryAccent = accents[0]?.side || null;
+        const stone = center || side;
         const centerCaratVal = isColorStone
           ? Number(colorStone?.caratWeight || 0)
           : (center ? Number(center.caratWeight || 0) : 0);
+        const variantCaratVal = Number(centerCaratVal || stone?.caratWeight || 0);
+        const sideWeight = accents.reduce((sum, { side }) => sum + Number(side.caratWeight), 0);
+
+        const expectedDims = isColorStone
+          ? {
+              diamondTypeId: id(colorStone?.diamondTypeId || primaryAccent?.diamondTypeId),
+              diamondShapeId: id(colorStone?.diamondShapeId),
+              diamondColorId: id(primaryAccent?.diamondColorId),
+              diamondClarityId: id(primaryAccent?.diamondClarityId),
+            }
+          : Object.fromEntries(dimensions.map((field) => [field, id(stone?.[field])]));
+
+        const matchingPrevious = (product.variants || []).filter(
+          (v) =>
+            id(v.metalPurityId) === id(purity) &&
+            dimensions.every((field) => id(v[field]) === expectedDims[field]) &&
+            Number(v.caratWeight || 0) === variantCaratVal
+        );
+        if (!isColorStone && matchingPrevious.length > 1) {
+          throw new ApiError(
+            400,
+            'Multiple saved variants match this quality. Reconcile color-specific stock before converting to purity-only variants'
+          );
+        }
+        let previous = matchingPrevious[0];
+        if (matchingPrevious.length > 1) {
+          previous =
+            matchingPrevious.find((v) => Number(v.sideDiamondWeight || 0) === round(sideWeight, 6)) ||
+            matchingPrevious[0];
+        }
 
         const metalWeight = calculateEffectiveWeight(
           baseWeight,
@@ -342,8 +354,7 @@ function calculateProductPricing(product, masters) {
         const colorStoneRate = isColorStone ? Number(colorStone?.pricePerCarat || 3000) : 0;
         const colorStoneCost = isColorStone ? (colorStoneRate * centerCaratVal) : 0;
 
-        // Side Diamond Cost & Weight (flat carat weight, matching RARE pricing logic)
-        const sideWeight = accents.reduce((sum, { side }) => sum + Number(side.caratWeight), 0);
+        // Side Diamond Cost (flat carat weight, matching RARE pricing logic)
         const sideCost = accents.reduce((sum, { side, sideIndex }) => sum + Number(side.caratWeight) * sideRates[sideIndex], 0);
 
         // Side Color Stone Cost & Weight
@@ -358,7 +369,6 @@ function calculateProductPricing(product, masters) {
         const finalBeforeMarkup = round(subtotal + gst);
         const extra = (finalBeforeMarkup * markup) / 100;
 
-        const primaryAccent = accents[0]?.side || null;
         const purityShort = purity.karat
           ? `${purity.karat}KT`
           : String(purity.name || '').replace(/\s*Gold$/i, '').trim();
@@ -392,30 +402,14 @@ function calculateProductPricing(product, masters) {
           ].filter(Boolean).join(' · ');
         }
 
-        const stone = center || side;
-        const variantCaratVal = Number(centerCaratVal || stone?.caratWeight || 0);
-        const caratSkuCode = variantCaratVal > 0 ? String(variantCaratVal).replace('.', '') : '';
-        const centerQualitySkuCode =
-          !isColorStone && stone && hasMultipleCenterQualities
-            ? [
-                (masters.labels?.[id(stone.diamondColorId)] || '').replace(/[^a-zA-Z0-9]/g, ''),
-                (masters.labels?.[id(stone.diamondClarityId)] || '').replace(/[^a-zA-Z0-9]/g, ''),
-              ]
-                .filter(Boolean)
-                .join('')
-            : '';
-
         variants.push({
           ...(previous?._id ? { _id: previous._id } : {}),
-          pricingKey: key,
           combination,
           sku: [
             product.basicInfo?.sku || 'JEWEL',
             puritySkuCode,
             isColorStone ? 'CS' : (center && 'C'),
             (accents.length || sideColorStones.length) && 'S',
-            centerQualitySkuCode,
-            caratSkuCode,
           ].filter(Boolean).join('-'),
           stock: previous?.stock ?? 0,
           metalPurityId: id(purity),
@@ -448,8 +442,6 @@ function calculateProductPricing(product, masters) {
           diamondCost: round(totalStoneCost),
           labourCharge: round(labour),
           computedMakingCharge: round(labour),
-          certificateCharge: certificate,
-          subtotal: round(subtotal),
           computedGst: round(gst),
           otherAmount: round(finalBeforeMarkup + extra),
           price: round(finalBeforeMarkup)

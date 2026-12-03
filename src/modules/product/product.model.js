@@ -61,10 +61,7 @@ const ornateSchema = new mongoose.Schema({
 }, { _id: false });
 
 const variantSchema = new mongoose.Schema({
-  pricingKey: String,
   metalColorId: { type: mongoose.Schema.Types.ObjectId, ref: 'MetalColor' },
-  certificateCharge: Number,
-  subtotal: Number,
   combination: String,
   sku: String,
   price: Number,

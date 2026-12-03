@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
 const Product = require('./product.model');
+const Category = require('../category/category.model');
 const Setting = require('../setting/setting.model');
 const VTOMaster = require('../vtoMaster/vtoMaster.model');
 const ProductGroup = require('../productGroup/productGroup.model');
@@ -55,7 +56,7 @@ const {
 } = require('./product.utils');
 
 const CARD_SELECT_FIELDS =
-  '_id colorImages metalColorIds stockStatus categoryIds basicInfo pricing ornate productType isOrnate';
+  '_id colorImages metalColorIds stockStatus categoryIds basicInfo pricing ornate productType isOrnate carat rate price typeId shapeId colorId clarityId image images demoMetrics';
 
 const STOREFRONT_LIST_SELECT_FIELDS = [
   '_id',
@@ -65,8 +66,17 @@ const STOREFRONT_LIST_SELECT_FIELDS = [
   'basicInfo.gender',
   'pricing.salePrice',
   'pricing.mrp',
+  'pricing.rate',
   'pricing.minPrice',
   'pricing.maxPrice',
+  'price',
+  'rate',
+  'carat',
+  'typeId',
+  'shapeId',
+  'colorId',
+  'clarityId',
+  'demoMetrics.rating',
   'productType',
   'isOrnate',
   'stockStatus',
@@ -115,13 +125,23 @@ const ADMIN_LIST_SELECT_FIELDS = [
   'basicInfo.sku',
   'basicInfo.slug',
   'pricing.salePrice',
+  'pricing.mrp',
+  'pricing.rate',
   'pricing.calculatedPrice',
   'pricing.ornatePrice',
+  'price',
+  'rate',
+  'carat',
+  'typeId',
+  'shapeId',
+  'colorId',
+  'clarityId',
   'specifications.metalWeight',
   'specifications.metalDetails.grossWeight',
   'stockStatus',
   'demoMetrics.soldCount',
   'demoMetrics.reviewCount',
+  'demoMetrics.rating',
   'visibility.web',
   'visibility.app',
   'inweb',
@@ -162,8 +182,60 @@ class ProductService {
     return calculateProductPricing(data, await loadPricingMasters());
   }
 
+  async _normalizeDiamondProductPayload(data, existing = null) {
+    const productType = data.productType ?? existing?.productType;
+    if (productType !== 'diamond') return data;
+
+    const existingPrice = Number(existing?.price ?? existing?.pricing?.salePrice ?? existing?.pricing?.mrp ?? 0);
+    const hasIncomingPrice =
+      data.price !== undefined || data.pricing?.salePrice !== undefined || data.pricing?.mrp !== undefined;
+    const resolvedPrice = hasIncomingPrice
+      ? Number(data.price ?? data.pricing?.salePrice ?? data.pricing?.mrp ?? 0)
+      : existingPrice;
+
+    const existingRate = Number(existing?.rate ?? existing?.pricing?.rate ?? 0);
+    const hasIncomingRate = data.rate !== undefined || data.pricing?.rate !== undefined;
+    const resolvedRate = hasIncomingRate ? Number(data.rate ?? data.pricing?.rate ?? 0) : existingRate;
+
+    const existingCarat = Number(existing?.carat ?? existing?.pricing?.baseCarat ?? 0);
+    const hasIncomingCarat = data.carat !== undefined || data.pricing?.baseCarat !== undefined;
+    const resolvedCarat = hasIncomingCarat ? Number(data.carat ?? data.pricing?.baseCarat ?? 0) : existingCarat;
+
+    data.price = resolvedPrice;
+    data.rate = resolvedRate;
+    data.carat = resolvedCarat;
+    data.pricing = {
+      ...(existing?.pricing || {}),
+      ...(data.pricing || {}),
+      mrp: resolvedPrice,
+      salePrice: resolvedPrice,
+      rate: resolvedRate,
+      baseCarat: resolvedCarat,
+    };
+
+    if (data.image?.url && (!Array.isArray(data.images) || data.images.length === 0)) {
+      data.images = [{ url: data.image.url, publicId: data.image.publicId || '' }];
+    } else if (Array.isArray(data.images) && data.images[0]?.url && !data.image?.url) {
+      data.image = { url: data.images[0].url, publicId: data.images[0].publicId || '' };
+    }
+
+    if (!existing && (!Array.isArray(data.categoryIds) || data.categoryIds.length === 0)) {
+      const diamondCategory = await Category.findOne({
+        $or: [{ slug: 'diamond' }, { name: /^diamonds?$/i }],
+        'meta.deletedAt': null,
+      })
+        .select('_id')
+        .lean();
+      if (diamondCategory?._id) {
+        data.categoryIds = [diamondCategory._id];
+      }
+    }
+
+    return data;
+  }
+
   async applyPricing(data) {
-    if (data.productType === 'silver' || Boolean(data.isOrnate)) return data;
+    if (data.productType === 'silver' || data.productType === 'diamond' || Boolean(data.isOrnate)) return data;
     const metalWeight = Number(data.specifications?.metalWeight);
     if (!metalWeight || metalWeight <= 0) return data;
 
@@ -321,7 +393,7 @@ class ProductService {
 
     const runRefresh = (async () => {
       const products = await Product.find({
-        productType: { $ne: 'silver' },
+        productType: { $nin: ['silver', 'diamond'] },
         isOrnate: { $ne: true },
         'meta.deletedAt': null,
       }).lean();
@@ -366,6 +438,7 @@ class ProductService {
   // ------------------------------- create product ----------------------------
   async create(data, userId) {
     normalizeStoneConfig(data);
+    await this._normalizeDiamondProductPayload(data);
     const actorId = this._resolveActorId(userId);
     if (actorId) {
       if (!data.meta) data.meta = {};
@@ -542,6 +615,7 @@ class ProductService {
       try {
         const grouped = await buildGroupListingCondition({
           categoryParam: queryParams.category || null,
+          categoryFilter: filter.categoryIds || null,
           featuredHandpickedIds,
         });
         groupMetaByRepId = grouped.groupMetaByRepId;
@@ -573,12 +647,18 @@ class ProductService {
     const facetsQuery =
       queryParams.includeFacets === 'true' ? buildShopForFacets(facetFilter) : Promise.resolve(undefined);
 
-    const colorPopulation = { path: 'metalColorIds colorImages.metalColorId', select: 'name colorCode colorCodeEnd code hex' };
+    const listPopulateOptions = [
+      { path: 'metalColorIds colorImages.metalColorId', select: 'name colorCode colorCodeEnd code hex' },
+      { path: 'typeId shapeId colorId clarityId', select: 'name code image.url', strictPopulate: false },
+    ];
     const priceSort = { 'price-low': 1, 'price-high': -1, price_asc: 1, price_desc: -1 }[queryParams.sort];
     const fallbackSortMap = {
       name_asc: { 'basicInfo.title': 1, _id: -1 },
       oldest: { 'meta.createdAt': 1, _id: 1 },
       newest: { productType: 1, 'meta.createdAt': -1, _id: -1 },
+      'carat-asc': { carat: 1, _id: -1 },
+      'carat-desc': { carat: -1, _id: -1 },
+      popular: { 'demoMetrics.soldCount': -1, 'meta.createdAt': -1, _id: -1 },
     };
     const fallbackSort = fallbackSortMap[queryParams.sort] || { productType: 1, 'meta.createdAt': -1, _id: -1 };
 
@@ -601,13 +681,13 @@ class ProductService {
             : ['cataloguePrice', 'cataloguePriceMissing'],
         },
       ];
-      itemQuery = Product.aggregate(pipeline).then((products) => Product.populate(products, colorPopulation));
+      itemQuery = Product.aggregate(pipeline).then((products) => Product.populate(products, listPopulateOptions));
     } else {
       let query = Product.find(filter);
       if (isStorefrontView) {
         query = query.select(STOREFRONT_LIST_SELECT_FIELDS);
       }
-      itemQuery = query.populate(colorPopulation).sort(fallbackSort).skip(skip).limit(limit).lean();
+      itemQuery = query.populate(listPopulateOptions).sort(fallbackSort).skip(skip).limit(limit).lean();
     }
 
     const [items, total, shopFor, wishlistedSet] = await Promise.all([
@@ -646,6 +726,7 @@ class ProductService {
       Product.find(filter)
         .select(ADMIN_LIST_SELECT_FIELDS)
         .populate('categoryIds', 'name slug type')
+        .populate('typeId shapeId colorId clarityId', 'name code image.url')
         .sort({ productType: 1, 'meta.createdAt': -1, _id: -1 })
         .skip(skip)
         .limit(limit)
@@ -716,11 +797,14 @@ class ProductService {
 
     const gold = [];
     const silver = [];
+    const diamond = [];
     items.forEach((raw, i) => {
       const f = formatted[i];
       if (!f) return;
       const type = (raw.productType || '').toLowerCase();
-      if (type !== 'gold' && (raw.isOrnate || type === 'silver')) {
+      if (type === 'diamond') {
+        diamond.push(f);
+      } else if (type !== 'gold' && (raw.isOrnate || type === 'silver')) {
         silver.push(f);
       } else {
         gold.push(f);
@@ -732,6 +816,7 @@ class ProductService {
       formatted.forEach((item) => {
         if (
           mostLovedList.length < 8 &&
+          item.productType !== 'diamond' &&
           !mostLovedList.some((g) => String(g._id || g.id) === String(item._id || item.id))
         ) {
           mostLovedList.push(item);
@@ -740,11 +825,11 @@ class ProductService {
     }
 
     const silverList = silver.slice(0, 8);
-    const trendingList = formatted.slice(0, 8);
+    const trendingList = formatted.filter((item) => item.productType !== 'diamond').slice(0, 8);
 
     return {
       items: formatted,
-      sections: { gold: mostLovedList, mostLoved: mostLovedList, silver: silverList, trending: trendingList },
+      sections: { gold: mostLovedList, mostLoved: mostLovedList, silver: silverList, diamond: diamond.slice(0, 8), trending: trendingList },
       gold: mostLovedList,
       mostLoved: mostLovedList,
       silver: silverList,
@@ -840,9 +925,10 @@ class ProductService {
         status: 'approved',
         categoryIds: { $in: categoryIds },
       })
-        .select('_id basicInfo.title basicInfo.slug pricing productType isOrnate colorImages metalColorIds variants ornate')
+        .select('_id basicInfo.title basicInfo.slug pricing price rate carat typeId shapeId colorId clarityId productType isOrnate colorImages metalColorIds variants ornate image images')
         .populate({ path: 'colorImages.metalColorId', select: 'name colorCode colorCodeEnd', strictPopulate: false })
         .populate({ path: 'metalColorIds', select: 'name colorCode colorCodeEnd', strictPopulate: false })
+        .populate({ path: 'typeId shapeId colorId clarityId', select: 'name code image.url', strictPopulate: false })
         .limit(limit)
         .lean(),
       this._getWishlistSet(userId),
@@ -897,6 +983,7 @@ class ProductService {
       })
         .select(STOREFRONT_LIST_SELECT_FIELDS)
         .populate('metalColorIds colorImages.metalColorId', 'name colorCode colorCodeEnd code hex')
+        .populate('typeId shapeId colorId clarityId', 'name code image.url')
         .sort({ 'demoMetrics.soldCount': -1, 'meta.createdAt': -1 })
         .limit(limit)
         .lean();
@@ -911,6 +998,7 @@ class ProductService {
       })
         .select(STOREFRONT_LIST_SELECT_FIELDS)
         .populate('metalColorIds colorImages.metalColorId', 'name colorCode colorCodeEnd code hex')
+        .populate('typeId shapeId colorId clarityId', 'name code image.url')
         .sort({ 'demoMetrics.soldCount': -1, 'meta.createdAt': -1 })
         .limit(remaining)
         .lean();
@@ -1011,8 +1099,14 @@ class ProductService {
       data.demoMetrics = mergeDemoMetrics(data.demoMetrics, existing.demoMetrics);
     }
 
-    const isSilver = (data.productType ?? existing.productType) === 'silver' || Boolean(data.isOrnate ?? existing.isOrnate);
-    if (!isSilver) {
+    await this._normalizeDiamondProductPayload(data, existing);
+
+    const effectiveProductType = data.productType ?? existing.productType;
+    const isFixedPriceProduct =
+      effectiveProductType === 'silver' ||
+      effectiveProductType === 'diamond' ||
+      Boolean(data.isOrnate ?? existing.isOrnate);
+    if (!isFixedPriceProduct) {
       const combined = {
         ...existing,
         ...data,
@@ -1108,7 +1202,7 @@ class ProductService {
   async recomputeCatalogue(options = {}) {
     const masters = await loadPricingMasters();
     const filter = {
-      productType: { $ne: 'silver' },
+      productType: { $nin: ['silver', 'diamond'] },
       isOrnate: { $ne: true },
       'meta.deletedAt': null,
       ...(options.productId ? { _id: options.productId } : {}),

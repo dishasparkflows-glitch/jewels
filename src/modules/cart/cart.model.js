@@ -1,21 +1,15 @@
 const mongoose = require('mongoose');
 
-const resolveCartItemModel = function () {
-  const type = String(this?.itemType || 'product').toLowerCase();
-  return type === 'diamond' ? 'Diamond' : 'Product';
-};
-
 const cartItemSchema = new mongoose.Schema(
   {
     itemType: {
       type: String,
-      enum: ['product', 'diamond'],
       default: 'product',
       required: true,
     },
     refId: {
       type: mongoose.Schema.Types.ObjectId,
-      ref: resolveCartItemModel,
+      ref: 'Product',
       required: true,
     },
     quantity: {

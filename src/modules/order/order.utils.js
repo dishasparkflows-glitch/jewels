@@ -30,7 +30,6 @@ async function resolvePaymentProvider(requestedProvider) {
 // ------------------------------- format order items ----------------------------
 async function formatOrderItems(items = []) {
   const Product = mongoose.model('Product');
-  const Diamond = mongoose.model('Diamond');
 
   // Extract all valid ref IDs to query in DB
   const itemIds = items
@@ -41,17 +40,12 @@ async function formatOrderItems(items = []) {
     .filter(Boolean);
 
   const productMap = new Map();
-  const diamondMap = new Map();
   if (itemIds.length > 0) {
     try {
-      const [prods, diams] = await Promise.all([
-        Product.find({ _id: { $in: itemIds } }).select('basicInfo pricing').lean(),
-        Diamond.find({ _id: { $in: itemIds } }).select('sku title price carat').lean(),
-      ]);
+      const prods = await Product.find({ _id: { $in: itemIds } }).select('basicInfo pricing').lean();
       prods.forEach((p) => productMap.set(String(p._id), p));
-      diams.forEach((d) => diamondMap.set(String(d._id), d));
     } catch (err) {
-      console.warn('Failed to fetch products/diamonds for SKU fallback in order items:', err.message);
+      console.warn('Failed to fetch products for SKU fallback in order items:', err.message);
     }
   }
 
@@ -59,18 +53,13 @@ async function formatOrderItems(items = []) {
     const qty = Math.max(1, Number(item.quantity) || 1);
     const price = Number(item.price) || 0;
     const rawRefId = item.refId?._id || item.refId || item.productId?._id || item.productId || item.id || item._id;
-    const refIdStr = String(rawRefId || '');
-    const dbProduct = productMap.get(refIdStr);
-    const dbDiamond = diamondMap.get(refIdStr);
-    const isDiamond = Boolean(item.itemType === 'diamond' || (!dbProduct && dbDiamond));
-    const resolvedItemType = isDiamond ? 'diamond' : 'product';
+    const dbProduct = productMap.get(String(rawRefId || ''));
 
     const refDoc = typeof item.refId === 'object' ? item.refId : null;
     const resolvedSku =
       item.sku ||
       refDoc?.sku ||
       refDoc?.basicInfo?.sku ||
-      dbDiamond?.sku ||
       dbProduct?.basicInfo?.sku ||
       '';
 
@@ -78,12 +67,11 @@ async function formatOrderItems(items = []) {
       item.title ||
       refDoc?.title ||
       refDoc?.basicInfo?.title ||
-      dbDiamond?.title ||
       dbProduct?.basicInfo?.title ||
       '';
 
     return {
-      itemType: resolvedItemType,
+      itemType: 'product',
       refId: rawRefId,
       title: resolvedTitle,
       sku: resolvedSku,
@@ -106,16 +94,12 @@ function mapCartItemsToOrderItems(cartItems = []) {
     const qty = Math.max(1, Number(cartItem.quantity) || 1);
     const price = Number(cartItem.price) || 0;
     const doc = cartItem.refId && typeof cartItem.refId === 'object' ? cartItem.refId : null;
-    const itemType = cartItem.itemType || 'product';
-    const isDiamond = itemType === 'diamond';
     const refId = doc?._id || cartItem.refId;
-    const title = isDiamond
-      ? (doc?.title || cartItem.title || '')
-      : (doc?.basicInfo?.title || doc?.title || cartItem.title || '');
-    const sku = cartItem.sku || (isDiamond ? doc?.sku : doc?.basicInfo?.sku) || '';
+    const title = doc?.basicInfo?.title || doc?.title || cartItem.title || '';
+    const sku = cartItem.sku || doc?.basicInfo?.sku || '';
 
     return {
-      itemType,
+      itemType: 'product',
       refId,
       title,
       sku,

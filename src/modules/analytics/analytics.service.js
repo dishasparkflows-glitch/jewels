@@ -7,7 +7,6 @@ const { GOOGLE } = require('../../config/constants');
 const ApiError = require('../../utils/ApiError');
 
 const Product = require('../product/product.model');
-const Diamond = require('../diamond/diamond.model');
 const User = require('../user/user.model');
 const Cart = require('../cart/cart.model');
 const Wishlist = require('../wishlist/wishlist.model');
@@ -258,21 +257,7 @@ class AnalyticsService {
         if (validObjectIds.length > 0) {
           queries.push(
             Product.find({ _id: { $in: validObjectIds }, 'meta.deletedAt': null })
-              .select('basicInfo pricing colorImages ornate images productType categoryIds')
-              .populate('categoryIds', 'name')
-              .lean(),
-            Diamond.find({ _id: { $in: validObjectIds }, 'meta.deletedAt': null })
-              .select('basicInfo images price shape color clarity carat')
-              .lean()
-          );
-        } else {
-          queries.push(Promise.resolve([]), Promise.resolve([]));
-        }
-
-        if (nonObjectIds.length > 0) {
-          queries.push(
-            Product.find({ 'basicInfo.slug': { $in: nonObjectIds }, 'meta.deletedAt': null })
-              .select('basicInfo pricing colorImages ornate images productType categoryIds')
+              .select('basicInfo pricing price colorImages ornate images image productType categoryIds')
               .populate('categoryIds', 'name')
               .lean()
           );
@@ -280,7 +265,18 @@ class AnalyticsService {
           queries.push(Promise.resolve([]));
         }
 
-        const [dbProducts, dbDiamonds, dbProductsBySlug] = await Promise.all(queries);
+        if (nonObjectIds.length > 0) {
+          queries.push(
+            Product.find({ 'basicInfo.slug': { $in: nonObjectIds }, 'meta.deletedAt': null })
+              .select('basicInfo pricing price colorImages ornate images image productType categoryIds')
+              .populate('categoryIds', 'name')
+              .lean()
+          );
+        } else {
+          queries.push(Promise.resolve([]));
+        }
+
+        const [dbProducts, dbProductsBySlug] = await Promise.all(queries);
 
         const getProductImg = (prod) => {
           if (prod?.colorImages?.[0]?.images?.[0]?.url) return prod.colorImages[0].images[0].url;
@@ -289,76 +285,36 @@ class AnalyticsService {
           if (typeof prod?.ornate?.ornateImages?.[0] === 'string') return prod.ornate.ornateImages[0];
           if (prod?.images?.[0]?.url) return prod.images[0].url;
           if (typeof prod?.images?.[0] === 'string') return prod.images[0];
+          if (prod?.image?.url) return prod.image.url;
+          if (typeof prod?.image === 'string') return prod.image;
           return null;
         };
 
-        const getDiamondImg = (d) => {
-          return d?.images?.[0]?.url || (typeof d?.images?.[0] === 'string' ? d.images[0] : null);
+        const registerProductDoc = (prod) => {
+          const title = prod.basicInfo?.title || (prod.productType === 'diamond' ? 'Certified Diamond' : 'Jewellery Product');
+          const sku = prod.basicInfo?.sku || null;
+          const slug = prod.basicInfo?.slug || null;
+          const price = prod.pricing?.salePrice || prod.pricing?.mrp || prod.price || 0;
+          const category = prod.categoryIds?.[0]?.name || (prod.productType === 'diamond' ? 'Diamond' : prod.isOrnate ? 'Ornate' : 'Jewellery');
+
+          const data = {
+            id: String(prod._id),
+            title,
+            name: title,
+            sku,
+            slug,
+            price,
+            productType: prod.productType || (prod.isOrnate ? 'ornate' : 'jewelry'),
+            itemType: 'product',
+            category,
+            image: getProductImg(prod),
+          };
+          registerProduct(prod._id, data);
+          if (slug) registerProduct(slug, data);
         };
 
-        (dbProducts || []).forEach((prod) => {
-          const title = prod.basicInfo?.title || 'Jewellery Product';
-          const sku = prod.basicInfo?.sku || null;
-          const slug = prod.basicInfo?.slug || null;
-          const price = prod.pricing?.salePrice || prod.pricing?.mrp || 0;
-          const category = prod.categoryIds?.[0]?.name || (prod.isOrnate ? 'Ornate' : 'Jewellery');
-
-          const data = {
-            id: String(prod._id),
-            title,
-            name: title,
-            sku,
-            slug,
-            price,
-            productType: prod.productType || (prod.isOrnate ? 'ornate' : 'jewelry'),
-            itemType: 'product',
-            category,
-            image: getProductImg(prod),
-          };
-          registerProduct(prod._id, data);
-          if (slug) registerProduct(slug, data);
-        });
-
-        (dbProductsBySlug || []).forEach((prod) => {
-          const title = prod.basicInfo?.title || 'Jewellery Product';
-          const sku = prod.basicInfo?.sku || null;
-          const slug = prod.basicInfo?.slug || null;
-          const price = prod.pricing?.salePrice || prod.pricing?.mrp || 0;
-          const category = prod.categoryIds?.[0]?.name || (prod.isOrnate ? 'Ornate' : 'Jewellery');
-
-          const data = {
-            id: String(prod._id),
-            title,
-            name: title,
-            sku,
-            slug,
-            price,
-            productType: prod.productType || (prod.isOrnate ? 'ornate' : 'jewelry'),
-            itemType: 'product',
-            category,
-            image: getProductImg(prod),
-          };
-          registerProduct(prod._id, data);
-          if (slug) registerProduct(slug, data);
-        });
-
-        (dbDiamonds || []).forEach((d) => {
-          const dSlug = d.basicInfo?.slug || String(d._id);
-          const data = {
-            id: String(d._id),
-            title: d.basicInfo?.title || 'Certified Diamond',
-            name: d.basicInfo?.title || 'Certified Diamond',
-            sku: d.basicInfo?.sku || null,
-            slug: dSlug,
-            price: d.price || null,
-            productType: 'diamond',
-            itemType: 'diamond',
-            category: 'Loose Diamond',
-            image: getDiamondImg(d),
-          };
-          registerProduct(d._id, data);
-          if (d.basicInfo?.slug) registerProduct(d.basicInfo.slug, data);
-        });
+        (dbProducts || []).forEach(registerProductDoc);
+        (dbProductsBySlug || []).forEach(registerProductDoc);
 
         // Resolve customer lead contact details if customer IDs are present
         const directCustomerIds = [
@@ -1429,13 +1385,14 @@ class AnalyticsService {
           for (const item of order.items) {
             const itemPrice = Number(item.totalItemPrice) || (Number(item.price) * (item.quantity || 1)) || 0;
             const p = item.refId;
-            const catName = item.itemType === 'diamond' ? 'Diamond' : (p?.categoryIds?.[0]?.name || (
+            const catName = p?.categoryIds?.[0]?.name || (
+              p?.productType === 'diamond' ? 'Diamond' :
               item.title?.toLowerCase().includes('ring') ? 'Rings' :
               item.title?.toLowerCase().includes('earring') || item.title?.toLowerCase().includes('butti') ? 'Earrings' :
               item.title?.toLowerCase().includes('pendant') ? 'Pendant' :
               item.title?.toLowerCase().includes('necklace') ? 'Necklace' :
               item.title?.toLowerCase().includes('bangle') || item.title?.toLowerCase().includes('bracelet') ? 'Bangles' : 'Other Jewelry'
-            ));
+            );
             realCategoryMap.set(catName, (realCategoryMap.get(catName) || 0) + itemPrice);
           }
         }

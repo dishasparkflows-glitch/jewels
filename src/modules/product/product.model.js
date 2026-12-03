@@ -18,6 +18,7 @@ const basicInfoSchema = new mongoose.Schema({
 
 const pricingSchema = new mongoose.Schema({
   baseCarat: { type: Number, min: 0, default: 1 },
+  rate: { type: Number, min: 0, default: 0 },
   gstPercentage: { type: Number, min: 0, default: 3 },
   mrp: { type: Number, default: 0 },
   salePrice: { type: Number, default: 0 },
@@ -195,7 +196,7 @@ const productSchema = new mongoose.Schema(
     // ── Media & Color Images ──────────────────────────────────
     productType: {
       type: String,
-      enum: ['gold', 'silver'],
+      enum: ['gold', 'silver', 'diamond'],
       default: 'gold',
       index: true,
     },
@@ -203,6 +204,59 @@ const productSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
       index: true,
+    },
+    // ── Loose Diamond Fields (when productType === 'diamond') ─
+    price: {
+      type: Number,
+      min: [0, 'Price cannot be negative'],
+      default: undefined,
+    },
+    rate: {
+      type: Number,
+      min: [0, 'Rate cannot be negative'],
+      default: undefined,
+    },
+    carat: {
+      type: Number,
+      min: [0, 'Carat cannot be negative'],
+      index: true,
+      default: undefined,
+    },
+    colorId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'DiamondColor',
+      index: true,
+      default: undefined,
+    },
+    clarityId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'DiamondClarity',
+      index: true,
+      default: undefined,
+    },
+    shapeId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'DiamondShape',
+      index: true,
+      default: undefined,
+    },
+    typeId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'DiamondType',
+      index: true,
+      default: undefined,
+    },
+    image: {
+      url: String,
+      key: String,
+    },
+    images: {
+      type: [{
+        url: String,
+        key: String,
+        mediaType: { type: String, default: 'image' },
+      }],
+      default: undefined,
     },
     colorImages: {
       type: [{
@@ -363,6 +417,11 @@ const productSchema = new mongoose.Schema(
         default: 0,
         min: 0,
       },
+      rating: {
+        type: Number,
+        default: 5,
+        min: 0,
+      },
     },
   },
   {
@@ -374,6 +433,8 @@ const productSchema = new mongoose.Schema(
 // Indexes for high performance querying
 productSchema.index({ status: 1, isOrnate: 1 });
 productSchema.index({ productType: 1, status: 1 });
+productSchema.index({ productType: 1, carat: 1, 'pricing.salePrice': 1 });
+productSchema.index({ 'meta.deletedAt': 1, productType: 1, typeId: 1, shapeId: 1 });
 productSchema.index({ categoryIds: 1, status: 1 });
 productSchema.index({ 'pricing.salePrice': 1 });
 productSchema.index({ 'meta.createdAt': -1 });
@@ -393,6 +454,29 @@ productSchema.pre('save', function (next) {
   }
   if (isOrnate && this.productType !== 'silver') {
     this.productType = 'silver';
+  }
+  if (this.productType === 'diamond') {
+    const resolvedPrice =
+      this.price !== undefined && this.price !== null
+        ? Number(this.price)
+        : Number(this.pricing?.salePrice ?? this.pricing?.mrp ?? 0);
+    const resolvedRate =
+      this.rate !== undefined && this.rate !== null
+        ? Number(this.rate)
+        : Number(this.pricing?.rate ?? 0);
+    const resolvedCarat =
+      this.carat !== undefined && this.carat !== null
+        ? Number(this.carat)
+        : Number(this.pricing?.baseCarat ?? 0);
+
+    if (!this.pricing) this.pricing = {};
+    if (!this.pricing.salePrice && resolvedPrice >= 0) this.pricing.salePrice = resolvedPrice;
+    if (!this.pricing.mrp && resolvedPrice >= 0) this.pricing.mrp = resolvedPrice;
+    if (!this.pricing.calculatedPrice && resolvedPrice >= 0) this.pricing.calculatedPrice = resolvedPrice;
+    if (this.price === undefined || this.price === null) this.price = this.pricing.salePrice;
+    if (this.rate === undefined || this.rate === null) this.rate = resolvedRate;
+    if (!this.pricing.rate && resolvedRate >= 0) this.pricing.rate = resolvedRate;
+    if (resolvedCarat > 0 && !this.pricing.baseCarat) this.pricing.baseCarat = resolvedCarat;
   }
   const activeTitle = this.basicInfo?.title;
   if (this.basicInfo && activeTitle) {

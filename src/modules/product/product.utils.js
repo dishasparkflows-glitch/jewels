@@ -360,6 +360,8 @@ const extractFirstAdminThumbnail = (p) => {
 const formatAdminListProduct = (p) => {
   if (!p) return null;
   const thumbnail = extractFirstAdminThumbnail(p);
+  const salePrice = p.pricing?.salePrice ?? p.price;
+  const rate = p.pricing?.rate ?? p.rate;
   return {
     _id: p._id,
     basicInfo: {
@@ -367,12 +369,21 @@ const formatAdminListProduct = (p) => {
       sku: p.basicInfo?.sku || '',
       slug: p.basicInfo?.slug || '',
     },
-    ...(thumbnail ? { thumbnail } : {}),
+    ...(thumbnail ? { thumbnail, image: { url: thumbnail } } : {}),
     pricing: {
-      ...(p.pricing?.salePrice !== undefined ? { salePrice: p.pricing.salePrice } : {}),
+      ...(salePrice !== undefined ? { salePrice } : {}),
+      ...(p.pricing?.mrp !== undefined ? { mrp: p.pricing.mrp } : {}),
       ...(p.pricing?.calculatedPrice !== undefined ? { calculatedPrice: p.pricing.calculatedPrice } : {}),
       ...(p.pricing?.ornatePrice !== undefined ? { ornatePrice: p.pricing.ornatePrice } : {}),
+      ...(rate !== undefined ? { rate } : {}),
     },
+    ...(p.price !== undefined || salePrice !== undefined ? { price: p.price ?? salePrice } : {}),
+    ...(rate !== undefined ? { rate } : {}),
+    ...(p.carat !== undefined ? { carat: p.carat } : {}),
+    ...(p.typeId ? { typeId: p.typeId } : {}),
+    ...(p.shapeId ? { shapeId: p.shapeId } : {}),
+    ...(p.colorId ? { colorId: p.colorId } : {}),
+    ...(p.clarityId ? { clarityId: p.clarityId } : {}),
     specifications: {
       ...(p.specifications?.metalWeight !== undefined ? { metalWeight: p.specifications.metalWeight } : {}),
       ...(p.specifications?.metalDetails?.grossWeight !== undefined
@@ -383,6 +394,7 @@ const formatAdminListProduct = (p) => {
     demoMetrics: {
       soldCount: p.demoMetrics?.soldCount ?? 0,
       reviewCount: p.demoMetrics?.reviewCount ?? 0,
+      ...(p.demoMetrics?.rating !== undefined ? { rating: p.demoMetrics.rating } : {}),
     },
     visibility: {
       web: p.visibility?.web !== false && p.inweb !== false,
@@ -566,9 +578,11 @@ const formatStorefrontProduct = (p) => {
   const description = p.basicInfo?.description || p.description || '';
   const images = extractProductImages(p);
 
-  const salePrice = Number(p.pricing?.salePrice || 0);
-  const isGold = String(p.productType || '').toLowerCase() === 'gold';
-  const mrp = isGold ? salePrice : Number(p.pricing?.mrp || salePrice || 0);
+  const salePrice = Number(p.pricing?.salePrice ?? p.price ?? 0);
+  const pType = String(p.productType || '').toLowerCase();
+  const isGold = pType === 'gold';
+  const isDiamond = pType === 'diamond';
+  const mrp = isGold ? salePrice : Number(p.pricing?.mrp ?? p.pricing?.salePrice ?? p.price ?? 0);
 
   let minPrice = Number(p.pricing?.minPrice || 0);
   let maxPrice = Number(p.pricing?.maxPrice || 0);
@@ -583,8 +597,8 @@ const formatStorefrontProduct = (p) => {
     }
   }
 
-  const isSilver = String(p.productType || '').toLowerCase() === 'silver' || Boolean(p.isOrnate);
-  if (isSilver) {
+  const isFixedPrice = pType === 'silver' || isDiamond || Boolean(p.isOrnate);
+  if (isFixedPrice) {
     minPrice = salePrice;
     maxPrice = salePrice;
   } else {
@@ -617,7 +631,17 @@ const formatStorefrontProduct = (p) => {
       size: null,
       sizeRange: null,
     };
+  } else if (isDiamond) {
+    selectedAttributes = {
+      diamondType: p.typeId?.name || '',
+      diamondShape: p.shapeId?.name || '',
+      diamondColor: p.colorId?.name || '',
+      diamondClarity: p.clarityId?.name || '',
+      caratWeight: p.carat != null ? Number(p.carat) : null,
+    };
   }
+
+  const rateVal = p.rate ?? p.pricing?.rate;
 
   return {
     _id: p._id,
@@ -629,15 +653,23 @@ const formatStorefrontProduct = (p) => {
     basicInfo: {
       title,
       slug,
+      ...(p.basicInfo?.sku ? { sku: p.basicInfo.sku } : {}),
       description,
       gender,
     },
     pricing: {
       salePrice,
       mrp,
+      ...(rateVal !== undefined ? { rate: Number(rateVal) } : {}),
       minPrice,
       maxPrice,
     },
+    ...(isDiamond || p.carat !== undefined ? { carat: p.carat } : {}),
+    ...(isDiamond || rateVal !== undefined ? { rate: Number(rateVal || 0) } : {}),
+    ...(p.typeId ? { typeId: leanRefItem(p.typeId) } : {}),
+    ...(p.shapeId ? { shapeId: leanRefItem(p.shapeId) } : {}),
+    ...(p.colorId ? { colorId: leanRefItem(p.colorId) } : {}),
+    ...(p.clarityId ? { clarityId: leanRefItem(p.clarityId) } : {}),
     isGroup,
     variantCount: p.variantCount || 0,
     categoryIds,
@@ -1067,9 +1099,11 @@ const formatStorefrontProductDetail = (p, options = {}) => {
   const description = p.basicInfo?.description || '';
   const gender = p.basicInfo?.gender || [];
 
-  const salePrice = Number(p.pricing?.salePrice || 0);
-  const isGold = String(p.productType || '').toLowerCase() === 'gold';
-  const mrp = isGold ? salePrice : Number(p.pricing?.mrp || salePrice || 0);
+  const salePrice = Number(p.pricing?.salePrice ?? p.price ?? 0);
+  const pType = String(p.productType || '').toLowerCase();
+  const isGold = pType === 'gold';
+  const isDiamond = pType === 'diamond';
+  const mrp = isGold ? salePrice : Number(p.pricing?.mrp ?? p.pricing?.salePrice ?? p.price ?? 0);
 
   let minPrice = Number(p.pricing?.minPrice || 0);
   let maxPrice = Number(p.pricing?.maxPrice || 0);
@@ -1084,8 +1118,8 @@ const formatStorefrontProductDetail = (p, options = {}) => {
     }
   }
 
-  const isSilver = String(p.productType || '').toLowerCase() === 'silver' || Boolean(p.isOrnate);
-  if (isSilver) {
+  const isFixedPrice = pType === 'silver' || isDiamond || Boolean(p.isOrnate);
+  if (isFixedPrice) {
     minPrice = salePrice;
     maxPrice = salePrice;
   } else {
@@ -1318,12 +1352,19 @@ const formatStorefrontProductDetail = (p, options = {}) => {
       mrp,
       calculatedPrice: Number(p.pricing?.calculatedPrice || salePrice || 0),
       gstPercentage: Number(p.pricing?.gstPercentage ?? 3),
+      ...(p.pricing?.rate !== undefined || p.rate !== undefined ? { rate: Number(p.pricing?.rate ?? p.rate ?? 0) } : {}),
       ...(p.pricing?.baseLabourCharge !== undefined ? { baseLabourCharge: Number(p.pricing.baseLabourCharge) } : {}),
       ...(p.pricing?.certificateCharge !== undefined ? { certificateCharge: Number(p.pricing.certificateCharge) } : {}),
       ...(p.pricing?.metalRate !== undefined ? { metalRate: Number(p.pricing.metalRate) } : {}),
       minPrice,
       maxPrice,
     },
+    ...(p.carat !== undefined ? { carat: p.carat } : {}),
+    ...(p.rate !== undefined || p.pricing?.rate !== undefined ? { rate: Number(p.rate ?? p.pricing?.rate ?? 0) } : {}),
+    ...(p.typeId ? { typeId: leanRefItem(p.typeId) } : {}),
+    ...(p.shapeId ? { shapeId: leanRefItem(p.shapeId) } : {}),
+    ...(p.colorId ? { colorId: leanRefItem(p.colorId) } : {}),
+    ...(p.clarityId ? { clarityId: leanRefItem(p.clarityId) } : {}),
     specifications: {
       metalWeight: Number(p.specifications?.metalWeight || 0),
     },
@@ -1606,6 +1647,10 @@ const getProductPopulateOptions = () => {
     { path: 'metalPurityIds', select: 'name karat metalType', strictPopulate: false },
     { path: 'gemstoneTypeIds', select: 'name slug colorCode colorCodeEnd image swatchImage', strictPopulate: false },
     { path: 'gemstoneShapeIds', select: 'name code image iconSvg', strictPopulate: false },
+    { path: 'typeId', select: 'name code image', strictPopulate: false },
+    { path: 'shapeId', select: 'name code image', strictPopulate: false },
+    { path: 'colorId', select: 'name code', strictPopulate: false },
+    { path: 'clarityId', select: 'name code', strictPopulate: false },
     { path: 'colorImages.metalColorId', select: 'name code colorCode colorCodeEnd', strictPopulate: false },
     { path: 'variants.metalColorId', select: 'name code colorCode colorCodeEnd', strictPopulate: false },
     { path: 'variants.metalPurityId', select: 'name karat metalType', strictPopulate: false },
@@ -1815,10 +1860,14 @@ const mergeDemoMetrics = (incomingMetrics, existingMetrics) => {
   const existingDemo = existingMetrics || {};
   const parsedSold = Number(incomingMetrics.soldCount);
   const parsedReview = Number(incomingMetrics.reviewCount);
+  const parsedRating = Number(incomingMetrics.rating);
 
   return {
-    soldCount: !isNaN(parsedSold) && parsedSold > 0 ? parsedSold : (existingDemo.soldCount ?? (parsedSold || 0)),
-    reviewCount: !isNaN(parsedReview) && parsedReview > 0 ? parsedReview : (existingDemo.reviewCount ?? (parsedReview || 0)),
+    soldCount: !isNaN(parsedSold) && parsedSold >= 0 ? parsedSold : (existingDemo.soldCount ?? 0),
+    reviewCount: !isNaN(parsedReview) && parsedReview >= 0 ? parsedReview : (existingDemo.reviewCount ?? 0),
+    ...(incomingMetrics.rating !== undefined || existingDemo.rating !== undefined
+      ? { rating: !isNaN(parsedRating) ? parsedRating : (existingDemo.rating ?? 5) }
+      : {}),
   };
 };
 

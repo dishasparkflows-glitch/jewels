@@ -6,6 +6,8 @@ const Wishlist = require('../wishlist/wishlist.model');
 const Category = require('../category/category.model');
 const Featured = require('../featured/featured.model');
 const DiamondType = require('../diamondType/diamondType.model');
+const DiamondShape = require('../diamondShape/diamondShape.model');
+const DiamondColor = require('../diamondColor/diamondColor.model');
 const DiamondClarity = require('../diamondClarity/diamondClarity.model');
 const GemstoneType = require('../gemstoneType/gemstoneType.model');
 const GemstoneShape = require('../gemstoneShape/gemstoneShape.model');
@@ -79,8 +81,8 @@ async function getWishlistSet(userId) {
     if (!Array.isArray(wishlist?.items)) return new Set();
     return new Set(
       wishlist.items
-        .filter((item) => item?.refId && (!item.itemType || item.itemType === 'product'))
-        .map((item) => String(item.refId))
+        .map((item) => (item?.refId ? String(item.refId) : null))
+        .filter(Boolean)
     );
   } catch {
     return new Set();
@@ -232,6 +234,19 @@ function buildBaseListFilter(queryParams = {}) {
     ];
   }
 
+  ['typeId', 'shapeId', 'colorId', 'clarityId'].forEach((field) => {
+    const rawVal = queryParams[field];
+    if (!rawVal) return;
+    const objIds = parseCsvList(String(rawVal))
+      .filter((v) => mongoose.Types.ObjectId.isValid(v))
+      .map((v) => new mongoose.Types.ObjectId(v));
+    if (objIds.length === 1) {
+      filter[field] = objIds[0];
+    } else if (objIds.length > 1) {
+      filter[field] = { $in: objIds };
+    }
+  });
+
   const resolvedStatus =
     queryParams.status === 'active' ? 'approved' : queryParams.status;
   if (queryParams.view === 'storefront') {
@@ -329,21 +344,30 @@ async function resolveFeaturedFilter(featuredParam, hasCategoryParam = false) {
 /**
  * Builds active ProductGroup representative + standalone listing condition.
  */
-async function buildGroupListingCondition({ categoryParam = null, featuredHandpickedIds = [] } = {}) {
+async function buildGroupListingCondition({
+  categoryParam = null,
+  categoryFilter = null,
+  featuredHandpickedIds = [],
+} = {}) {
   const groupMetaByRepId = new Map();
   const groupFilter = {
     status: 'active',
     'meta.deletedAt': null,
   };
 
-  if (categoryParam) {
+  let resolvedCatFilter = categoryFilter;
+  if (!resolvedCatFilter && categoryParam) {
+    resolvedCatFilter = await resolveCategoryFilter(categoryParam);
+  }
+
+  if (resolvedCatFilter) {
     const catProductIds = await Product.find({
-      categoryIds: categoryParam,
+      categoryIds: resolvedCatFilter,
       'meta.deletedAt': null,
     }).distinct('_id');
 
     groupFilter.$or = [
-      { categoryId: categoryParam },
+      { categoryId: resolvedCatFilter },
       { productIds: { $in: catProductIds } },
     ];
   }
@@ -370,8 +394,8 @@ async function buildGroupListingCondition({ categoryParam = null, featuredHandpi
   });
 
   const standaloneFilter = { _id: { $nin: allGroupedMemberIds } };
-  if (categoryParam) {
-    standaloneFilter.categoryIds = categoryParam;
+  if (resolvedCatFilter) {
+    standaloneFilter.categoryIds = resolvedCatFilter;
   }
 
   const condition = {
@@ -386,6 +410,7 @@ async function buildGroupListingCondition({ categoryParam = null, featuredHandpi
 }
 
 const STONE_DIAMOND_TYPE_FIELDS = [
+  'typeId',
   'variants.diamondTypeId',
   'centerDiamondRows.diamondTypeId',
   'sideDiamondRows.diamondTypeId',
@@ -574,16 +599,37 @@ async function buildDynamicCatalogFilters(queryParams = {}) {
     const cond = await resolveMasterFilterByIdOrName(
       DiamondType,
       parseCsvList(queryParams.diamondType),
-      ['centerDiamondRows.diamondTypeId', 'sideDiamondRows.diamondTypeId', 'variants.diamondTypeId']
+      ['typeId', 'centerDiamondRows.diamondTypeId', 'sideDiamondRows.diamondTypeId', 'variants.diamondTypeId']
     );
     if (cond) andConditions.push(cond);
   }
 
-  if (queryParams.clarity) {
+  const clarityParam = queryParams.clarity || queryParams.diamondClarity;
+  if (clarityParam) {
     const cond = await resolveMasterFilterByIdOrName(
       DiamondClarity,
-      parseCsvList(queryParams.clarity),
-      ['centerDiamondRows.diamondClarityId', 'sideDiamondRows.diamondClarityId', 'variants.diamondClarityId']
+      parseCsvList(clarityParam),
+      ['clarityId', 'centerDiamondRows.diamondClarityId', 'sideDiamondRows.diamondClarityId', 'variants.diamondClarityId']
+    );
+    if (cond) andConditions.push(cond);
+  }
+
+  const diamondShapeParam = queryParams.diamondShape || queryParams.shape;
+  if (diamondShapeParam) {
+    const cond = await resolveMasterFilterByIdOrName(
+      DiamondShape,
+      parseCsvList(diamondShapeParam),
+      ['shapeId', 'centerDiamondRows.diamondShapeId', 'sideDiamondRows.diamondShapeId']
+    );
+    if (cond) andConditions.push(cond);
+  }
+
+  const diamondColorParam = queryParams.diamondColor || queryParams.color;
+  if (diamondColorParam) {
+    const cond = await resolveMasterFilterByIdOrName(
+      DiamondColor,
+      parseCsvList(diamondColorParam),
+      ['colorId', 'centerDiamondRows.diamondColorId', 'sideDiamondRows.diamondColorId', 'variants.diamondColorId']
     );
     if (cond) andConditions.push(cond);
   }
@@ -652,6 +698,7 @@ async function buildDynamicCatalogFilters(queryParams = {}) {
       const orBranches = [];
       numericCarats.forEach((num) => {
         orBranches.push(
+          { carat: { $gte: num - 0.25, $lte: num + 0.25 } },
           { 'centerDiamondRows.caratWeight': { $gte: num - 0.25, $lte: num + 0.25 } },
           { 'variants.caratWeight': { $gte: num - 0.25, $lte: num + 0.25 } },
           { 'pricing.baseCarat': { $gte: num - 0.25, $lte: num + 0.25 } }
@@ -662,6 +709,22 @@ async function buildDynamicCatalogFilters(queryParams = {}) {
       });
       if (orBranches.length) andConditions.push({ $or: orBranches });
     }
+  }
+
+  const minCarat = queryParams.minCarat !== undefined && queryParams.minCarat !== '' ? Number(queryParams.minCarat) : null;
+  const maxCarat = queryParams.maxCarat !== undefined && queryParams.maxCarat !== '' ? Number(queryParams.maxCarat) : null;
+  if ((minCarat !== null && !Number.isNaN(minCarat)) || (maxCarat !== null && !Number.isNaN(maxCarat))) {
+    const range = {};
+    if (minCarat !== null && !Number.isNaN(minCarat)) range.$gte = minCarat;
+    if (maxCarat !== null && !Number.isNaN(maxCarat)) range.$lte = maxCarat;
+    andConditions.push({
+      $or: [
+        { carat: range },
+        { 'pricing.baseCarat': range },
+        { 'centerDiamondRows.caratWeight': range },
+        { 'variants.caratWeight': range },
+      ],
+    });
   }
 
   if (queryParams.collection) {

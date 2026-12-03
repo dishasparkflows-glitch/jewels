@@ -5,7 +5,7 @@ const { formatStorefrontProduct } = require('../product/product.utils');
 
 const WISHLIST_POPULATE_CONFIG = {
   path: 'items.refId',
-  select: '_id basicInfo pricing colorImages metalColorIds productType isOrnate variants centerDiamondRows stockStatus categoryIds ornate.ornateImages price carat image.url shapeId colorId clarityId typeId',
+  select: '_id basicInfo pricing colorImages metalColorIds productType isOrnate variants centerDiamondRows stockStatus categoryIds ornate.ornateImages price rate carat image.url images.url shapeId colorId clarityId typeId',
   strictPopulate: false,
   populate: [
     { path: 'metalColorIds', select: 'name colorCode colorCodeEnd code hex', strictPopulate: false },
@@ -52,38 +52,15 @@ function formatWishlistProduct(p) {
     metalColors,
     productType: formatted.productType || 'gold',
     isOrnate: Boolean(formatted.isOrnate),
+    ...(formatted.carat != null ? { carat: formatted.carat } : {}),
+    ...(formatted.rate != null ? { rate: formatted.rate } : {}),
+    ...(formatted.shapeId ? { shapeId: formatted.shapeId, shape: formatted.shapeId?.name || '' } : {}),
+    ...(formatted.colorId ? { colorId: formatted.colorId, color: formatted.colorId?.name || '' } : {}),
+    ...(formatted.clarityId ? { clarityId: formatted.clarityId, clarity: formatted.clarityId?.name || '' } : {}),
+    ...(formatted.typeId ? { typeId: formatted.typeId, diamondType: formatted.typeId?.name || '' } : {}),
     stockStatus: formatted.stockStatus || 'in_stock',
   };
 }
-
-function formatWishlistDiamond(d) {
-  if (!d) return null;
-  return {
-    _id: d._id,
-    refId: d._id,
-    itemType: 'diamond',
-    productType: 'diamond',
-    basicInfo: {
-      title: d.basicInfo?.title || '',
-      slug: d.basicInfo?.slug || d.basicInfo?.sku || String(d._id),
-    },
-    pricing: {
-      salePrice: Number(d.price) || 0,
-      mrp: Number(d.price) || 0,
-    },
-    image: d.image?.url || '',
-    metalColors: [],
-    carat: d.carat,
-    shape: d.shapeId?.name || '',
-    color: d.colorId?.name || '',
-    clarity: d.clarityId?.name || '',
-    diamondType: d.typeId?.name || '',
-    stockStatus: 'in_stock',
-  };
-}
-
-const normalizeItemType = (itemType) =>
-  String(itemType || 'product').toLowerCase() === 'diamond' ? 'diamond' : 'product';
 
 class WishlistService {
   // ------------------------------- format wishlist ----------------------------
@@ -94,10 +71,7 @@ class WishlistService {
     const formattedItems = rawItems
       .map((entry) => {
         const doc = entry?.refId && typeof entry.refId === 'object' ? entry.refId : null;
-        if (!doc) return null;
-        return entry.itemType === 'diamond'
-          ? formatWishlistDiamond(doc)
-          : formatWishlistProduct(doc);
+        return doc ? formatWishlistProduct(doc) : null;
       })
       .filter(Boolean);
 
@@ -150,13 +124,12 @@ class WishlistService {
   }
 
   // ------------------------------- toggle item in wishlist ----------------------------
-  async toggleItem({ userId, refId, itemType = 'product' }) {
+  async toggleItem({ userId, refId }) {
     const refIdStr = String(refId || '').trim();
     if (!refIdStr || !mongoose.Types.ObjectId.isValid(refIdStr)) {
       throw new ApiError(400, 'A valid reference ID is required');
     }
 
-    const resolvedType = normalizeItemType(itemType);
     const wishlist = await this.findOrCreateWishlist(userId);
 
     const existingIndex = wishlist.items.findIndex(
@@ -169,7 +142,7 @@ class WishlistService {
       isWishlisted = false;
     } else {
       wishlist.items.push({
-        itemType: resolvedType,
+        itemType: 'product',
         refId: new mongoose.Types.ObjectId(refIdStr),
         addedAt: new Date(),
       });
@@ -183,7 +156,7 @@ class WishlistService {
       isWishlisted,
       wishlistCount: wishlist.items.length,
       refId: refIdStr,
-      itemType: resolvedType,
+      itemType: 'product',
     };
   }
 
@@ -207,11 +180,8 @@ class WishlistService {
         continue;
       }
 
-      const resolvedType = normalizeItemType(
-        entry?.itemType || (entry?.productType === 'diamond' ? 'diamond' : 'product')
-      );
       wishlist.items.push({
-        itemType: resolvedType,
+        itemType: 'product',
         refId: new mongoose.Types.ObjectId(refIdStr),
         addedAt: new Date(),
       });
@@ -228,19 +198,18 @@ class WishlistService {
   }
 
   // ------------------------------- add item to wishlist ----------------------------
-  async addItem({ userId, refId, itemType = 'product' }) {
+  async addItem({ userId, refId }) {
     const refIdStr = String(refId || '').trim();
     if (!refIdStr || !mongoose.Types.ObjectId.isValid(refIdStr)) {
       throw new ApiError(400, 'A valid reference ID is required');
     }
 
-    const resolvedType = normalizeItemType(itemType);
     const wishlist = await this.findOrCreateWishlist(userId);
 
     const exists = wishlist.items.some((entry) => String(entry.refId) === refIdStr);
     if (!exists) {
       wishlist.items.push({
-        itemType: resolvedType,
+        itemType: 'product',
         refId: new mongoose.Types.ObjectId(refIdStr),
         addedAt: new Date(),
       });

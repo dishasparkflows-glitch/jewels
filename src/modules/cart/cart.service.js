@@ -1,7 +1,6 @@
 const mongoose = require('mongoose');
 const Cart = require('./cart.model');
 const Product = require('../product/product.model');
-const Diamond = require('../diamond/diamond.model');
 const Wishlist = require('../wishlist/wishlist.model');
 const Order = require('../order/order.model');
 const Return = require('../return/return.model');
@@ -10,7 +9,7 @@ const ApiError = require('../../utils/ApiError');
 const cartPopulateOptions = [
   {
     path: 'items.refId',
-    select: 'basicInfo.title basicInfo.slug basicInfo.sku pricing.mrp pricing.salePrice pricing.calculatedPrice pricing.ornatePrice pricing.minPrice colorImages.images.url ornate.ornateImages.url categoryIds productType carat image.url colorId clarityId shapeId typeId',
+    select: 'basicInfo.title basicInfo.slug basicInfo.sku pricing.mrp pricing.salePrice pricing.calculatedPrice pricing.ornatePrice pricing.minPrice price rate colorImages.images.url ornate.ornateImages.url images.url image.url categoryIds productType carat colorId clarityId shapeId typeId',
     strictPopulate: false,
     populate: [
       { path: 'categoryIds', select: 'name', strictPopulate: false },
@@ -79,35 +78,39 @@ class CartService {
       userId: cart.userId,
       items: items.map((item) => {
         const doc = item.refId && typeof item.refId === 'object' ? item.refId : null;
-        const itemType = item.itemType || 'product';
-        const isDiamond = itemType === 'diamond';
+        const itemType = 'product';
         const refId = doc?._id || item.refId;
         const title = doc?.basicInfo?.title || '';
         const sku = doc?.basicInfo?.sku || '';
-        const firstImg = isDiamond
-          ? (doc?.image?.url || '')
-          : (doc?.colorImages?.[0]?.images?.[0] || doc?.ornate?.ornateImages?.[0]);
+        const firstImg =
+          doc?.colorImages?.[0]?.images?.[0] ||
+          doc?.ornate?.ornateImages?.[0] ||
+          doc?.images?.[0] ||
+          doc?.image;
         const image = typeof firstImg === 'string' ? firstImg : firstImg?.url || '';
-        const category = isDiamond ? 'Diamond' : (doc?.categoryIds?.[0]?.name || '');
-        const originalPrice = isDiamond ? null : (doc?.pricing?.mrp || null);
+        const category = doc?.categoryIds?.[0]?.name || '';
+        const originalPrice = doc?.pricing?.mrp || null;
 
         const sa = item.selectedAttributes;
         const metalPurity = getAttrString(sa?.metalPurity);
         const metalColor = getAttrString(sa?.metalColor);
-        const diamondType = getAttrString(sa?.diamondType) || (isDiamond ? (doc?.typeId?.name || '') : '');
-        const diamondShape = getAttrString(sa?.diamondShape) || (isDiamond ? (doc?.shapeId?.name || '') : '');
-        const diamondClarity = getAttrString(sa?.diamondClarity) || (isDiamond ? (doc?.clarityId?.name || '') : '');
-        const diamondColor = getAttrString(sa?.diamondColor) || (isDiamond ? (doc?.colorId?.name || '') : '');
+        const diamondType = getAttrString(sa?.diamondType) || doc?.typeId?.name || '';
+        const diamondShape = getAttrString(sa?.diamondShape) || doc?.shapeId?.name || '';
+        const diamondClarity = getAttrString(sa?.diamondClarity) || doc?.clarityId?.name || '';
+        const diamondColor = getAttrString(sa?.diamondColor) || doc?.colorId?.name || '';
         const sizeVal = getAttrString(sa?.size) || (typeof sa?.sizeRange === 'string' ? sa.sizeRange : '');
         const caratWeight = sa?.caratWeight != null
           ? Number(sa.caratWeight)
-          : (isDiamond && doc?.carat != null ? Number(doc.carat) : null);
+          : (doc?.carat != null ? Number(doc.carat) : null);
 
         const pPurity = (metalPurity || '').replace(/\s*gold$/i, '').trim();
         const selectedMetal = item.selectedMetal || (pPurity && metalColor ? `${pPurity} ${metalColor}` : [metalPurity, metalColor].filter(Boolean).join(' '));
         const itemTotal = Number(item.totalItemPrice) || ((Number(item.price) || 0) * (Number(item.quantity) || 1));
 
-        const selectedAttributes = (sa || isDiamond) ? {
+        const hasDiamondSpecs = Boolean(
+          diamondType || diamondShape || diamondClarity || diamondColor || caratWeight != null
+        );
+        const selectedAttributes = (sa || hasDiamondSpecs) ? {
           metalPurity,
           metalColor,
           diamondType,
@@ -119,16 +122,16 @@ class CartService {
           sizeRange: sa?.sizeRange || null,
         } : undefined;
 
-        const slug = isDiamond
-          ? (doc?.basicInfo?.slug || doc?.basicInfo?.sku || String(refId || ''))
-          : (doc?.basicInfo?.slug || (title ? title.toLowerCase().trim().replace(/[^a-z0-9]+/gi, '-').replace(/^-+|-+$/g, '') : ''));
+        const slug =
+          doc?.basicInfo?.slug ||
+          (title ? title.toLowerCase().trim().replace(/[^a-z0-9]+/gi, '-').replace(/^-+|-+$/g, '') : '');
 
         return {
           _id: item._id || refId,
           id: refId,
           refId,
           itemType,
-          ...(isDiamond ? { productType: 'diamond' } : {}),
+          ...(doc?.productType ? { productType: doc.productType } : {}),
           title,
           sku,
           slug,
@@ -220,31 +223,19 @@ class CartService {
     }
 
     const parsedQty = Math.max(1, parseInt(quantity, 10) || 1);
-    const resolvedItemType = String(itemType || 'product').toLowerCase() === 'diamond' ? 'diamond' : 'product';
-    const isDiamondItem = resolvedItemType === 'diamond';
+    const resolvedItemType = 'product';
 
-    let found = null;
-    let foundDiamond = null;
-
-    if (isDiamondItem) {
-      foundDiamond = await Diamond.findById(rawRefId)
-        .populate('colorId clarityId shapeId typeId')
-        .lean();
-      if (!foundDiamond) {
-        if (throwOnInvalid) throw new ApiError(404, 'Diamond not found');
-        return false;
-      }
-    } else {
-      found = await Product.findById(rawRefId).lean();
-      if (!found) {
-        if (throwOnInvalid) throw new ApiError(404, 'Product not found');
-        return false;
-      }
+    const found = await Product.findById(rawRefId)
+      .populate('colorId clarityId shapeId typeId', 'name')
+      .lean();
+    if (!found) {
+      if (throwOnInvalid) throw new ApiError(404, 'Product not found');
+      return false;
     }
 
     // Resolve price & item total
     const resolvedPrice = Number(
-      price ?? (isDiamondItem ? foundDiamond?.price : (found?.pricing?.salePrice ?? found?.pricing?.mrp)) ?? 0
+      price ?? found?.pricing?.salePrice ?? found?.price ?? found?.pricing?.mrp ?? 0
     );
     const resolvedTotal = Number(totalItemPrice ?? resolvedPrice * parsedQty);
 
@@ -259,39 +250,36 @@ class CartService {
       }
     }
 
+    const hasTopLevelSpecs = Boolean(
+      found?.typeId || found?.shapeId || found?.colorId || found?.clarityId || found?.carat != null
+    );
     const isGold = found?.productType === 'gold';
-    if (isDiamondItem) {
-      resolvedAttributes = {
-        ...(resolvedAttributes || {}),
-        diamondType: resolvedAttributes?.diamondType || foundDiamond?.typeId?.name || '',
-        diamondShape: resolvedAttributes?.diamondShape || foundDiamond?.shapeId?.name || '',
-        diamondClarity: resolvedAttributes?.diamondClarity || foundDiamond?.clarityId?.name || '',
-        diamondColor: resolvedAttributes?.diamondColor || foundDiamond?.colorId?.name || '',
-        caratWeight: resolvedAttributes?.caratWeight != null ? Number(resolvedAttributes.caratWeight) : (foundDiamond?.carat ?? null),
-      };
-    } else if (isGold || resolvedAttributes) {
+    if (isGold || resolvedAttributes || hasTopLevelSpecs) {
       const firstVariant = found?.variants?.[0] || null;
       const firstCenterRow = found?.centerDiamondRows?.[0] || null;
 
-      const resolveAttrVal = (val, idVal, fallbackId) => {
+      const resolveAttrVal = (val, idVal, fallbackVal) => {
         if (typeof val === 'string' && val.trim() && !mongoose.isValidObjectId(val.trim())) {
           return val.trim();
         }
         if (typeof val === 'object' && val?.name && typeof val.name === 'string') {
           return val.name.trim();
         }
-        const effectiveId = idVal || (val && mongoose.isValidObjectId(val) ? val : null) || fallbackId;
+        if (!val && !idVal && typeof fallbackVal === 'object' && fallbackVal?.name) {
+          return String(fallbackVal.name).trim();
+        }
+        const effectiveId = idVal || (val && mongoose.isValidObjectId(val) ? val : null) || fallbackVal?._id || fallbackVal;
         return toObjectId(effectiveId);
       };
 
       resolvedAttributes = {
         metalPurity: resolveAttrVal(resolvedAttributes?.metalPurity, resolvedAttributes?.metalPurityId, firstVariant?.metalPurityId || found?.metalPurityIds?.[0]),
         metalColor: resolveAttrVal(resolvedAttributes?.metalColor, resolvedAttributes?.metalColorId, firstVariant?.metalColorId || found?.metalColorIds?.[0]),
-        diamondType: resolveAttrVal(resolvedAttributes?.diamondType, resolvedAttributes?.diamondTypeId, firstVariant?.diamondTypeId || firstCenterRow?.diamondTypeId),
-        diamondShape: resolveAttrVal(resolvedAttributes?.diamondShape, resolvedAttributes?.diamondShapeId, firstVariant?.diamondShapeId || firstCenterRow?.diamondShapeId),
-        diamondClarity: resolveAttrVal(resolvedAttributes?.diamondClarity, resolvedAttributes?.diamondClarityId, firstVariant?.diamondClarityId || firstCenterRow?.diamondClarityId),
-        diamondColor: resolveAttrVal(resolvedAttributes?.diamondColor, resolvedAttributes?.diamondColorId, firstVariant?.diamondColorId || firstCenterRow?.diamondColorId),
-        caratWeight: resolvedAttributes?.caratWeight != null ? Number(resolvedAttributes.caratWeight) : (firstVariant?.caratWeight ?? firstCenterRow?.caratWeight ?? null),
+        diamondType: resolveAttrVal(resolvedAttributes?.diamondType, resolvedAttributes?.diamondTypeId, firstVariant?.diamondTypeId || firstCenterRow?.diamondTypeId || found?.typeId),
+        diamondShape: resolveAttrVal(resolvedAttributes?.diamondShape, resolvedAttributes?.diamondShapeId, firstVariant?.diamondShapeId || firstCenterRow?.diamondShapeId || found?.shapeId),
+        diamondClarity: resolveAttrVal(resolvedAttributes?.diamondClarity, resolvedAttributes?.diamondClarityId, firstVariant?.diamondClarityId || firstCenterRow?.diamondClarityId || found?.clarityId),
+        diamondColor: resolveAttrVal(resolvedAttributes?.diamondColor, resolvedAttributes?.diamondColorId, firstVariant?.diamondColorId || firstCenterRow?.diamondColorId || found?.colorId),
+        caratWeight: resolvedAttributes?.caratWeight != null ? Number(resolvedAttributes.caratWeight) : (firstVariant?.caratWeight ?? firstCenterRow?.caratWeight ?? found?.carat ?? null),
         sizeRange: resolvedAttributes?.sizeRange || (typeof resolvedAttributes?.size === 'string' && !mongoose.isValidObjectId(resolvedAttributes.size) ? resolvedAttributes.size : null),
         size: resolveAttrVal(resolvedAttributes?.size, resolvedAttributes?.sizeId, null),
       };
@@ -363,10 +351,9 @@ class CartService {
       for (const item of items) {
         if (!item || typeof item !== 'object') continue;
         const refId = item.refId?._id || item.refId || item._id || item.id;
-        const itemType = item.itemType || (item.productType === 'diamond' ? 'diamond' : 'product');
         const didUpsert = await this.upsertCartItem(cart, {
           refId,
-          itemType,
+          itemType: 'product',
           quantity: item.quantity,
           price: item.price,
           totalItemPrice: item.totalItemPrice,

@@ -1,21 +1,15 @@
 const mongoose = require('mongoose');
 
-const resolveWishlistItemModel = function () {
-  const type = String(this?.itemType || 'product').toLowerCase();
-  return type === 'diamond' ? 'Diamond' : 'Product';
-};
-
 const wishlistItemSchema = new mongoose.Schema(
   {
     itemType: {
       type: String,
-      enum: ['product', 'diamond'],
       default: 'product',
       required: true,
     },
     refId: {
       type: mongoose.Schema.Types.ObjectId,
-      ref: resolveWishlistItemModel,
+      ref: 'Product',
       required: true,
     },
     addedAt: {

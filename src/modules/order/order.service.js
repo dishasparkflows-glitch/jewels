@@ -164,9 +164,10 @@ class OrderService {
 
     await order.save();
 
-    // Payment initialization
+    // Payment initialization (temporarily commented out)
     let paymentResponse = null;
 
+    /*
     if (paymentMethod === 'online' || (paymentMethod === 'cod' && pricing.codDueNow > 0)) {
       paymentResponse = await paymentService.initiateOrderPayment({
         order,
@@ -191,6 +192,24 @@ class OrderService {
         console.warn('[AutoInvoice] Background order invoice dispatch failed:', err.message);
       });
     }
+    */
+
+    order.orderStatus = 'pending';
+    order.payment.status = 'pending';
+    await order.save();
+
+    // Clear user's cart
+    if (effectiveUserId) {
+      await Cart.updateOne(
+        { userId: effectiveUserId },
+        { $set: { items: [] } }
+      );
+    }
+
+    // Automated Dispatch: Generate PDF invoice and deliver to customer email in background
+    this.dispatchInvoice(order._id, ['email']).catch((err) => {
+      console.warn('[AutoInvoice] Background order invoice dispatch failed:', err.message);
+    });
 
     return {
       order,

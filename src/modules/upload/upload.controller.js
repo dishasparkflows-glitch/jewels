@@ -5,8 +5,25 @@ const cloudflareR2 = require('../../utils/cloudflareR2');
 const { ROLES } = require('../../config/constants');
 
 const CUSTOMER_ALLOWED_MODULES = new Set(['users', 'reviews', 'custom-inquiries', 'custom-inquiry', 'review', 'user']);
+const CUSTOMER_ALLOWED_DELETE_PREFIXES = ['users/', 'reviews/', 'custom-inquiries/'];
 const MAX_PRESIGNED_BATCH = 50;
 const MAX_FILE_INFO_BATCH = 50;
+
+const isAdminUser = (user) => Boolean(user && [ROLES.SUPER_ADMIN, ROLES.ADMIN].includes(user.role));
+
+const assertDeleteKeyAllowed = (user, keyOrUrl) => {
+  if (isAdminUser(user)) return;
+
+  if (!user) {
+    throw new ApiError(401, 'Authentication required');
+  }
+
+  const cleanKey = cloudflareR2.extractKey(keyOrUrl);
+  const normalized = String(cleanKey || '').trim().replace(/^\/+/, '');
+  if (!normalized || normalized.includes('..') || !CUSTOMER_ALLOWED_DELETE_PREFIXES.some((prefix) => normalized.startsWith(prefix))) {
+    throw new ApiError(403, 'You do not have permission to delete this file');
+  }
+};
 
 const assertUploadModuleAllowed = (user, moduleName, contentType) => {
   const isAdmin = Boolean(user && [ROLES.SUPER_ADMIN, ROLES.ADMIN].includes(user.role));
@@ -136,6 +153,7 @@ const deleteFile = catchAsync(async (req, res) => {
   const allKeys = Array.isArray(keys) ? keys : [];
 
   if (allKeys.length > 0) {
+    allKeys.forEach((k) => assertDeleteKeyAllowed(req.user, k));
     await Promise.all(allKeys.map((k) => cloudflareR2.deleteFile(k)));
     return ApiResponse.success(res, null, `${allKeys.length} files deleted from Cloudflare R2 successfully`);
   }
@@ -143,6 +161,7 @@ const deleteFile = catchAsync(async (req, res) => {
   const target = key || req.query?.key;
   if (!target) throw new ApiError(400, 'File key is required');
 
+  assertDeleteKeyAllowed(req.user, target);
   await cloudflareR2.deleteFile(target);
 
   return ApiResponse.success(res, null, 'File deleted from Cloudflare R2 successfully');

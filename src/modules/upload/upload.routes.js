@@ -24,11 +24,10 @@ router.post(
 // Same-origin proxy for public product media read by browser tools & img tags
 router.get('/file', uploadController.getFile);
 
-// File deletion endpoint (Admin only)
+// File deletion endpoint (Admin for all modules; authenticated customers for their own upload folders)
 router.delete(
   '/',
   authenticate,
-  authorize(ROLES.SUPER_ADMIN, ROLES.ADMIN),
   uploadController.deleteFile
 );
 

@@ -833,25 +833,53 @@ class ProductService {
   async getMostLiked(queryParams = {}, userId = null) {
     this.refreshCalculatedPrices({ background: true });
     const limit = Math.min(Number(queryParams.limit) || 6, 24);
+    const hasValidProductId = mongoose.isValidObjectId(queryParams.productId);
+    const excludedIds = hasValidProductId ? [new mongoose.Types.ObjectId(queryParams.productId)] : [];
 
-    const filter = {
+    const baseFilter = {
       'meta.deletedAt': null,
       status: 'approved',
       ...this._buildVisibilityCondition(queryParams),
-      ...(mongoose.isValidObjectId(queryParams.productId)
-        ? { _id: { $ne: new mongoose.Types.ObjectId(queryParams.productId) } }
-        : {}),
+      ...(excludedIds.length > 0 ? { _id: { $nin: excludedIds } } : {}),
     };
 
-    const [rawItems, wishlistedSet] = await Promise.all([
-      Product.find(filter)
+    const [currentProduct, wishlistedSet] = await Promise.all([
+      hasValidProductId
+        ? Product.findById(queryParams.productId).select('categoryIds').lean()
+        : Promise.resolve(null),
+      this._getWishlistSet(userId),
+    ]);
+
+    const categoryIds = Array.isArray(currentProduct?.categoryIds) ? currentProduct.categoryIds.filter(Boolean) : [];
+    let rawItems = [];
+
+    if (categoryIds.length > 0) {
+      rawItems = await Product.find({
+        ...baseFilter,
+        categoryIds: { $in: categoryIds },
+      })
         .select(STOREFRONT_LIST_SELECT_FIELDS)
         .populate('metalColorIds colorImages.metalColorId', 'name colorCode colorCodeEnd code hex')
         .sort({ 'demoMetrics.soldCount': -1, 'meta.createdAt': -1 })
         .limit(limit)
-        .lean(),
-      this._getWishlistSet(userId),
-    ]);
+        .lean();
+    }
+
+    if (rawItems.length < limit) {
+      const pickedIds = [...excludedIds, ...rawItems.map((item) => item._id)];
+      const remaining = limit - rawItems.length;
+      const fallbackItems = await Product.find({
+        ...baseFilter,
+        ...(pickedIds.length > 0 ? { _id: { $nin: pickedIds } } : {}),
+      })
+        .select(STOREFRONT_LIST_SELECT_FIELDS)
+        .populate('metalColorIds colorImages.metalColorId', 'name colorCode colorCodeEnd code hex')
+        .sort({ 'demoMetrics.soldCount': -1, 'meta.createdAt': -1 })
+        .limit(remaining)
+        .lean();
+
+      rawItems = [...rawItems, ...fallbackItems];
+    }
 
     const formatted = rawItems
       .map(withColorStatuses)

@@ -4,6 +4,7 @@ const themeService = require('../theme/theme.service');
 const instagramPostService = require('../instagramPost/instagramPost.service');
 const reviewService = require('../review/review.service');
 const currencyService = require('../currency/currency.service');
+const featuredInService = require('../featuredIn/featuredIn.service');
 const Setting = require('../setting/setting.model');
 
 class CommonService {
@@ -39,13 +40,14 @@ class CommonService {
    * Runs queries in parallel.
    */
   async getBootstrapData() {
-    const [settingsRes, categoriesRes, configRes, instaRes, reviewRes, currencyRes] = await Promise.allSettled([
+    const [settingsRes, categoriesRes, configRes, instaRes, reviewRes, currencyRes, featuredInRes] = await Promise.allSettled([
       settingService.getLookup(),
       categoryService.getNavigation(),
       themeService.getPublicConfig(),
       instagramPostService.getLookup(),
       reviewService.getAll({ status: 'approved', limit: 4 }),
       currencyService.getLookup(),
+      featuredInService.getLookup(),
     ]);
 
     const settings = settingsRes.status === 'fulfilled' && settingsRes.value ? settingsRes.value : {};
@@ -57,6 +59,9 @@ class CommonService {
       : [];
     const currencies = currencyRes.status === 'fulfilled' && Array.isArray(currencyRes.value)
       ? currencyRes.value
+      : [];
+    const featuredIn = featuredInRes.status === 'fulfilled' && Array.isArray(featuredInRes.value)
+      ? featuredInRes.value
       : [];
 
     const revisionDoc = await this.getRevision();
@@ -70,6 +75,7 @@ class CommonService {
       instagramPosts,
       reviews,
       currencies,
+      featuredIn,
     };
   }
 }

@@ -1,5 +1,86 @@
 const mongoose = require('mongoose');
 
+const collectionLayoutConfigSchema = new mongoose.Schema(
+  {
+    gridStyle: {
+      type: String,
+      enum: [
+        'grid_4',
+        'grid_2x2',
+        'grid_3',
+        'bento',
+        'bento_reverse',
+        'hero_left',
+        'hero_top',
+        'center_spotlight',
+        'staggered',
+        'filmstrip',
+        'stack',
+      ],
+      default: 'grid_4',
+    },
+    shape: {
+      type: String,
+      enum: [
+        'rounded',
+        'square',
+        'circle',
+        'oval',
+        'arch',
+        'pill',
+        'leaf',
+        'diamond',
+        'pentagon',
+        'hexagon',
+        'octagon',
+        'heart',
+        'teardrop',
+        'marquise',
+        'cushion',
+        'shield',
+        'star',
+        'scallop',
+        'ticket',
+        'ngon',
+        'custom_corners',
+        'custom_clip',
+      ],
+      default: 'rounded',
+    },
+    sides: { type: Number, min: 3, max: 16, default: 6 },
+    rotation: { type: Number, min: 0, max: 360, default: 0 },
+    cornerRadius: { type: Number, min: 0, max: 64, default: 20 },
+    corners: {
+      tl: { type: Number, min: 0, max: 50, default: 16 },
+      tr: { type: Number, min: 0, max: 50, default: 16 },
+      br: { type: Number, min: 0, max: 50, default: 16 },
+      bl: { type: Number, min: 0, max: 50, default: 16 },
+    },
+    aspectRatio: {
+      type: String,
+      enum: ['1/1', '3/4', '4/3', '5/4', '16/10', '2/3'],
+      default: '4/3',
+    },
+    labelStyle: {
+      type: String,
+      enum: ['gradient', 'pill', 'below', 'none'],
+      default: 'gradient',
+    },
+    gap: {
+      type: String,
+      enum: ['compact', 'normal', 'airy'],
+      default: 'normal',
+    },
+    frameStyle: {
+      type: String,
+      enum: ['clean', 'bordered', 'matted'],
+      default: 'clean',
+    },
+    customClipPath: { type: String, trim: true, maxlength: 600, default: '' },
+  },
+  { _id: false }
+);
+
 const bannerSchema = new mongoose.Schema(
   {
     content: {
@@ -102,8 +183,25 @@ const bannerSchema = new mongoose.Schema(
         'horizontal_filmstrip',
         'panoramic_stack',
         'leaf_petal',
+        'heart_lockets',
+        'teardrop_pear',
+        'marquise_eyes',
+        'cushion_squircles',
+        'shield_crests',
+        'starburst_gems',
+        'scallop_florals',
+        'ticket_notches',
+        'pentagon_gems',
+        'center_spotlight',
+        'tiered_arch_trio',
+        'diamond_mosaic',
+        'custom',
       ],
       default: 'bento_collage',
+    },
+    collectionLayoutConfig: {
+      type: collectionLayoutConfigSchema,
+      default: undefined,
     },
     collectionImages: {
       type: [{

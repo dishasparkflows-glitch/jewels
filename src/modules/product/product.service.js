@@ -410,6 +410,63 @@ class ProductService {
     return enriched;
   }
 
+  // ------------------------------- get single matched variant by product id + attribute IDs ----------------------------
+  async getVariantByAttributes(idOrCode, userId = null, query = {}) {
+    this.refreshCalculatedPrices({ background: true });
+    const targetId = idOrCode || query.id;
+    const product = await resolveProductByCodeOrId(targetId, getProductPopulateOptions());
+    if (!product) {
+      throw new ApiError(404, `Product "${targetId}" not found`);
+    }
+
+    let selectedAttributes = {};
+    if (query.selectedAttributes) {
+      if (typeof query.selectedAttributes === 'string') {
+        try {
+          const parsed = JSON.parse(query.selectedAttributes);
+          if (parsed && typeof parsed === 'object') selectedAttributes = parsed;
+        } catch (_) {}
+      } else if (typeof query.selectedAttributes === 'object') {
+        selectedAttributes = query.selectedAttributes;
+      }
+    }
+
+    const attrKeys = [
+      'metalPurity',
+      'metalColor',
+      'caratWeight',
+      'diamondType',
+      'diamondShape',
+      'diamondColor',
+      'diamondClarity',
+      'diamondQuality',
+      'sizeRange',
+      'size',
+    ];
+    attrKeys.forEach((key) => {
+      if (query[key] !== undefined && query[key] !== '' && query[key] !== 'null') {
+        selectedAttributes[key] = query[key];
+      }
+    });
+
+    const [enriched, vtoMap] = await Promise.all([
+      this._enrichProductDetail(product, userId),
+      this._getCachedVtoMap(),
+    ]);
+
+    const formatted = formatStorefrontProductDetail(enriched, {
+      selectedAttributes,
+      vtoMap,
+    });
+
+    return {
+      _id: formatted._id,
+      variants: formatted.variants,
+      variant: formatted.variants?.[0] || null,
+      selectedAttributes,
+    };
+  }
+
   // ------------------------------- get product by sku or tag ----------------------------
   async getBySkuOrTag(code, userId = null, query = {}) {
     this.refreshCalculatedPrices({ background: true });

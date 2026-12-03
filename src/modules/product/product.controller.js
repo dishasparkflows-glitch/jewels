@@ -110,6 +110,17 @@ class ProductController {
     ApiResponse.success(res, data, 'Most liked products retrieved successfully');
   });
 
+  // ------------------------------- get product variant by IDs ----------------------------
+  getVariantByAttributes = catchAsync(async (req, res) => {
+    const payload = { ...(req.query || {}), ...(req.body || {}) };
+    const data = await productService.getVariantByAttributes(
+      req.params.id || payload.id,
+      req.user?._id,
+      payload
+    );
+    ApiResponse.success(res, data, 'Product variant retrieved successfully');
+  });
+
   // ------------------------------- get product by sku or tag ----------------------------
   getBySkuOrTag = catchAsync(async (req, res) => {
     const product = await productService.getBySkuOrTag(req.params.code, req.user?._id, req.query);

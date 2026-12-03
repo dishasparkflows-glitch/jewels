@@ -666,34 +666,103 @@ const pickStorefrontVariant = (variants, selectedAttributes = {}) => {
     return variants[0];
   }
 
-  return (
+  const normP = (s) =>
+    String(s || '')
+      .toLowerCase()
+      .replace(/kt\b/gi, 'k')
+      .replace(/\s*gold/gi, '')
+      .trim();
+
+  const matchesByCriteria = (includeOptionalDiamondMeta = true) =>
     variants.find((v) => {
       if (selectedAttributes.metalPurity) {
         const vPurity = v.metalPurity || '';
         const vPurityId = String(v.metalPurityId || '');
-        if (vPurity !== selectedAttributes.metalPurity && vPurityId !== String(selectedAttributes.metalPurity)) {
+        const target = String(selectedAttributes.metalPurity);
+        if (
+          vPurityId !== target &&
+          vPurity.toLowerCase() !== target.toLowerCase() &&
+          normP(vPurity) !== normP(target)
+        ) {
           return false;
         }
       }
+
       if (selectedAttributes.metalColor && (v.metalColorId || v.metalColor)) {
         const vColorName = typeof v.metalColor === 'object' ? (v.metalColor?.name || '') : (v.metalColor || '');
         const vColorId = String(v.metalColorId || v.metalColor?._id || '');
         const target = String(selectedAttributes.metalColor);
-        if (vColorName.toLowerCase() !== target.toLowerCase() && vColorId !== target) {
+        if (vColorId !== target && vColorName.toLowerCase() !== target.toLowerCase()) {
           return false;
         }
       }
-      if (selectedAttributes.caratWeight !== undefined && selectedAttributes.caratWeight !== '') {
-        const ct = Number(v.centerDiamondWeight || v.caratWeight || 0);
+
+      if (
+        selectedAttributes.caratWeight !== undefined &&
+        selectedAttributes.caratWeight !== '' &&
+        selectedAttributes.caratWeight !== null
+      ) {
+        const ct = Number(v.centerDiamondWeight || v.colorStoneWeight || v.caratWeight || 0);
         if (ct !== Number(selectedAttributes.caratWeight)) return false;
       }
+
+      if (selectedAttributes.diamondColor && (v.diamondColorId || v.diamondColor)) {
+        const target = String(selectedAttributes.diamondColor);
+        const vColId = String(v.diamondColorId || '');
+        const vCol = String(v.diamondColor || '');
+        if (vColId !== target && vCol.toLowerCase() !== target.toLowerCase()) {
+          return false;
+        }
+      }
+
+      if (selectedAttributes.diamondClarity && (v.diamondClarityId || v.diamondClarity)) {
+        const target = String(selectedAttributes.diamondClarity);
+        const vClaId = String(v.diamondClarityId || '');
+        const vCla = String(v.diamondClarity || v.clarity || '');
+        if (vClaId !== target && vCla.toLowerCase() !== target.toLowerCase()) {
+          return false;
+        }
+      }
+
       if (selectedAttributes.diamondQuality) {
         const q = [v.diamondColor || '', v.diamondClarity || ''].filter(Boolean).join(' · ');
         if (q !== selectedAttributes.diamondQuality) return false;
       }
+
+      if (includeOptionalDiamondMeta) {
+        if (selectedAttributes.diamondType && (v.diamondTypeId || v.diamondType)) {
+          const target = String(selectedAttributes.diamondType);
+          const vTypeId = String(v.diamondTypeId || '');
+          const vType = String(v.diamondType || '');
+          if (vTypeId !== target && vType.toLowerCase() !== target.toLowerCase()) {
+            return false;
+          }
+        }
+
+        if (selectedAttributes.diamondShape && (v.diamondShapeId || v.diamondShape)) {
+          const target = String(selectedAttributes.diamondShape);
+          const vShapeId = String(v.diamondShapeId || '');
+          const vShape = String(v.diamondShape || '');
+          if (vShapeId !== target && vShape.toLowerCase() !== target.toLowerCase()) {
+            return false;
+          }
+        }
+      }
+
+      if (selectedAttributes.sizeRange && v.sizeFrom !== undefined && v.sizeTo !== undefined) {
+        const rangeStr = `${v.sizeFrom}-${v.sizeTo}`;
+        const target = String(selectedAttributes.sizeRange);
+        const numSize = Number(target);
+        const inRange = !Number.isNaN(numSize) && numSize >= Number(v.sizeFrom) && numSize <= Number(v.sizeTo);
+        if (target !== rangeStr && !inRange) {
+          return false;
+        }
+      }
+
       return true;
-    }) || null
-  );
+    }) || null;
+
+  return matchesByCriteria(true) || matchesByCriteria(false);
 };
 
 const computeDiamondPresent = (p) => {
@@ -835,6 +904,164 @@ const buildDynamicOptions = (p, metalColors = [], effectiveMetalPurityIds = []) 
     metalColors,
     diamondClarities: getUniqueRefItems('diamondClarityId'),
     diamondColors: getUniqueRefItems('diamondColorId'),
+  };
+};
+
+const extractRefIdAndName = (item) => {
+  if (!item) return { id: null, name: '' };
+  if (typeof item === 'object') {
+    const id = item._id ? String(item._id) : (item.id ? String(item.id) : null);
+    return { id, name: item.name || '' };
+  }
+  const str = String(item).trim();
+  const isId = /^[a-f0-9]{24}$/i.test(str);
+  return { id: isId ? str : null, name: isId ? '' : str };
+};
+
+const leanRefItem = (item) => {
+  if (!item || typeof item !== 'object') return item;
+  const out = { _id: item._id || item.id, name: item.name || '' };
+  if (item.image?.url) out.image = { url: item.image.url };
+  else if (typeof item.image === 'string' && item.image) out.image = item.image;
+  return out;
+};
+
+const leanStoneRows = (rows) =>
+  (Array.isArray(rows) ? rows : []).map((r) => {
+    if (!r || typeof r !== 'object') return r;
+    const out = {};
+    if (r.diamondTypeId) out.diamondTypeId = leanRefItem(r.diamondTypeId);
+    else if (r.diamondType) out.diamondType = leanRefItem(r.diamondType);
+    if (r.diamondShapeId) out.diamondShapeId = leanRefItem(r.diamondShapeId);
+    else if (r.diamondShape) out.diamondShape = leanRefItem(r.diamondShape);
+    if (r.diamondColorId) out.diamondColorId = leanRefItem(r.diamondColorId);
+    if (r.diamondClarityId) out.diamondClarityId = leanRefItem(r.diamondClarityId);
+    if (r.caratWeight !== undefined && r.caratWeight !== null) out.caratWeight = Number(r.caratWeight);
+    if (r.pieces !== undefined && r.pieces !== null) out.pieces = Number(r.pieces);
+    if (r.sizeFrom !== undefined && r.sizeFrom !== null) out.sizeFrom = Number(r.sizeFrom);
+    if (r.sizeTo !== undefined && r.sizeTo !== null) out.sizeTo = Number(r.sizeTo);
+    if (Number(r.priceINR || 0) > 0) out.priceINR = Number(r.priceINR);
+    if (Number(r.pricePerCarat || 0) > 0) out.pricePerCarat = Number(r.pricePerCarat);
+    return out;
+  });
+
+const mapStorefrontVariants = (p, metalColors = [], selectedMetalColor = '') => {
+  const centerDiamondRows = Array.isArray(p.centerDiamondRows) ? p.centerDiamondRows : [];
+  const colorStoneRows = Array.isArray(p.colorStoneRows) ? p.colorStoneRows : [];
+  const sideDiamondRows = Array.isArray(p.sideDiamondRows) ? p.sideDiamondRows : [];
+  const centerPieces = (centerDiamondRows.length > 0 || colorStoneRows.length > 0) ? 1 : 0;
+
+  return (Array.isArray(p.variants) ? p.variants : []).map((v) => {
+    const purity = extractRefIdAndName(v.metalPurityId);
+    const color = extractRefIdAndName(v.diamondColorId);
+    const clarity = extractRefIdAndName(v.diamondClarityId);
+    const dType = extractRefIdAndName(v.diamondTypeId);
+    const shape = extractRefIdAndName(v.diamondShapeId);
+    const mColor = extractRefIdAndName(v.metalColorId);
+
+    const hasCenterConfig = centerDiamondRows.length > 0;
+    const centerWt = v.centerDiamondWeight !== undefined && v.centerDiamondWeight !== null
+      ? Number(v.centerDiamondWeight)
+      : (hasCenterConfig ? Number(v.caratWeight || 0) : 0);
+
+    const varTypeId = dType.id || '';
+    const sidePieces = sideDiamondRows
+      .filter((row) => {
+        const rowTypeId = String(row?.diamondTypeId?._id || row?.diamondTypeId || '');
+        return !varTypeId || !rowTypeId || rowTypeId === varTypeId;
+      })
+      .reduce((acc, row) => acc + (Number(row?.pieces) || 0), 0);
+    const totalPieces = centerPieces + sidePieces;
+
+    // Resolve color name & ID from explicit selection, variant, combination text, or metalColors fallback
+    let resolvedColorName = mColor.name || '';
+    let resolvedColorId = mColor.id || null;
+    if (!resolvedColorName && metalColors.length > 0) {
+      const pref = String(selectedMetalColor || resolvedColorId || '').toLowerCase();
+      let matchedColor = pref
+        ? metalColors.find(
+            (c) => String(c._id || '').toLowerCase() === pref || String(c.name || '').toLowerCase() === pref
+          )
+        : null;
+      if (!matchedColor && v.combination) {
+        const comboLower = v.combination.toLowerCase();
+        matchedColor = metalColors.find((c) => c.name && comboLower.includes(c.name.toLowerCase())) || null;
+      }
+      if (!matchedColor) {
+        matchedColor = metalColors.find((c) => c.name.toLowerCase().includes('yellow')) || metalColors[0];
+      }
+      if (matchedColor) {
+        resolvedColorName = matchedColor.name;
+        if (!resolvedColorId && matchedColor._id) resolvedColorId = String(matchedColor._id);
+      }
+    }
+
+    const item = {
+      _id: v._id,
+      sku: v.sku || '',
+      combination: v.combination || '',
+      price: Number(v.price || 0),
+      ...(Number(v.otherAmount || 0) > 0 ? { otherAmount: Number(v.otherAmount) } : {}),
+      stock: v.stock !== undefined ? v.stock : 10,
+      caratWeight: Number(v.caratWeight || centerWt || 0),
+      centerDiamondWeight: centerWt,
+      centerDiamondCost: Number(v.centerDiamondCost || 0),
+      colorStoneCost: Number(v.colorStoneCost || 0),
+      colorStoneWeight: Number(v.colorStoneWeight || 0),
+      ...(Number(v.colorStoneCost || 0) > 0 || Number(v.colorStoneWeight || 0) > 0
+        ? { colorStoneRate: Number(v.colorStoneRate || 3000) }
+        : {}),
+      sideDiamondWeight: Number(v.sideDiamondWeight || 0),
+      sideDiamondCost: Number(v.sideDiamondCost || 0),
+      sideColorStoneCost: Number(v.sideColorStoneCost || 0),
+      sideColorStoneWeight: Number(v.sideColorStoneWeight || 0),
+      ...(Number(v.sideColorStoneCost || 0) > 0 || Number(v.sideColorStoneWeight || 0) > 0
+        ? { sideColorStoneRate: Number(v.sideColorStoneRate || 3000) }
+        : {}),
+      diamondCost: Number(
+        v.diamondCost !== undefined && v.diamondCost !== null
+          ? v.diamondCost
+          : (Number(v.centerDiamondCost || 0) + Number(v.sideDiamondCost || 0))
+      ),
+      metalCost: Number(v.metalCost || 0),
+      metalRate: Number(v.metalRate || 0),
+      metalWeight: Number(v.metalWeight || 0),
+      labourCharge: Number(v.labourCharge ?? v.computedMakingCharge ?? 0),
+      certificateCharge: Number(v.certificateCharge ?? p.pricing?.certificateCharge ?? 0),
+      subtotal: Number(v.subtotal || 0),
+      computedGst: Number(v.computedGst || 0),
+      centerPieces,
+      sidePieces,
+      totalPieces,
+    };
+
+    if (v.sizeFrom !== undefined && v.sizeFrom !== null) item.sizeFrom = Number(v.sizeFrom);
+    if (v.sizeTo !== undefined && v.sizeTo !== null) item.sizeTo = Number(v.sizeTo);
+    if (purity.name) item.metalPurity = purity.name;
+    if (purity.id) item.metalPurityId = purity.id;
+    if (color.name) item.diamondColor = color.name;
+    if (color.id) item.diamondColorId = color.id;
+    if (clarity.name) item.diamondClarity = clarity.name;
+    if (clarity.id) item.diamondClarityId = clarity.id;
+    if (dType.name) item.diamondType = dType.name;
+    if (dType.id) item.diamondTypeId = dType.id;
+    if (shape.name) item.diamondShape = shape.name;
+    if (shape.id) item.diamondShapeId = shape.id;
+    if (resolvedColorName) item.metalColor = resolvedColorName;
+    if (resolvedColorId) item.metalColorId = resolvedColorId;
+
+    return item;
+  });
+};
+
+const formatStorefrontVariantResult = (p, selectedAttributes = {}) => {
+  if (!p) return null;
+  const rawMetalColors = extractMetalColors(p);
+  const variants = mapStorefrontVariants(p, rawMetalColors, selectedAttributes?.metalColor || '');
+  const matched = pickStorefrontVariant(variants, selectedAttributes);
+  return {
+    _id: p._id,
+    variants: matched ? [matched] : [],
   };
 };
 

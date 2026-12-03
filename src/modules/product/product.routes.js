@@ -22,6 +22,7 @@ router.get('/most-liked', optionalAuth, productController.getMostLiked);
 router.get('/lookup', productController.getLookup);
 router.get('/admin-list', authenticate, authorize(ROLES.SUPER_ADMIN, ROLES.ADMIN), productController.getAdminList);
 router.get('/sku/:code', optionalAuth, productController.getBySkuOrTag);
+router.post('/:id/variant', optionalAuth, productController.getVariantByAttributes);
 router.get('/:id/similar', optionalAuth, productController.getSimilarProducts);
 router.get('/:id', optionalAuth, productController.getOne);
 router.get('/', optionalAuth, productController.getAll);

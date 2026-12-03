@@ -35,6 +35,7 @@ const {
   formatHomeProduct,
   formatStorefrontProduct,
   formatStorefrontProductDetail,
+  formatStorefrontVariantResult,
   formatAdminListProduct,
   formatLookupProduct,
   buildProductSearchFilter,
@@ -449,22 +450,7 @@ class ProductService {
       }
     });
 
-    const [enriched, vtoMap] = await Promise.all([
-      this._enrichProductDetail(product, userId),
-      this._getCachedVtoMap(),
-    ]);
-
-    const formatted = formatStorefrontProductDetail(enriched, {
-      selectedAttributes,
-      vtoMap,
-    });
-
-    return {
-      _id: formatted._id,
-      variants: formatted.variants,
-      variant: formatted.variants?.[0] || null,
-      selectedAttributes,
-    };
+    return formatStorefrontVariantResult(product, selectedAttributes);
   }
 
   // ------------------------------- get product by sku or tag ----------------------------

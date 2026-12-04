@@ -1345,7 +1345,11 @@ const formatStorefrontProductDetail = (p, options = {}) => {
     metalPurityIds: effectiveMetalPurityIds,
     colorImages,
     sizes: Array.isArray(p.sizeIds) && p.sizeIds.length > 0 && typeof p.sizeIds[0] === 'object'
-      ? p.sizeIds.map((s) => ({ _id: String(s._id || s.id), name: s.name }))
+      ? p.sizeIds.map((s) => ({
+          _id: String(s._id || s.id),
+          name: s.name,
+          ...(s.sizeType ? { sizeType: s.sizeType } : {}),
+        }))
       : (Array.isArray(p.sizeIds) ? p.sizeIds : []),
     pricing: {
       salePrice,
@@ -1642,7 +1646,7 @@ const buildPriceRangeConditions = (queryParams, effectivePrice) => {
 const getProductPopulateOptions = () => {
   return [
     { path: 'categoryIds', select: 'name slug sizeChart sizingConfig', strictPopulate: false },
-    { path: 'sizeIds', select: 'name _id', strictPopulate: false },
+    { path: 'sizeIds', select: 'name _id sizeType', strictPopulate: false },
     { path: 'metalColorIds', select: 'name code colorCode colorCodeEnd', strictPopulate: false },
     { path: 'metalPurityIds', select: 'name karat metalType', strictPopulate: false },
     { path: 'gemstoneTypeIds', select: 'name slug colorCode colorCodeEnd image swatchImage', strictPopulate: false },

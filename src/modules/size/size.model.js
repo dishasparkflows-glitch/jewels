@@ -8,6 +8,11 @@ const sizeSchema = new mongoose.Schema(
       trim: true,
       index: true,
     },
+    sizeType: {
+      type: String,
+      trim: true,
+      default: '',
+    },
     categoryId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Category',

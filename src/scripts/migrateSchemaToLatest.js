@@ -428,13 +428,27 @@ const transformers = {
     }
     delete doc.subTypes;
     if (!doc.sizingConfig) {
-      doc.sizingConfig = {
-        isScalable: false,
-        sizeLabel: 'Size',
-        baseSize: 7.0,
-        stepSize: 1.0,
-        percentPerStep: 2.5,
-      };
+      doc.sizingConfig = [
+        {
+          sizeType: '',
+          isScalable: false,
+          sizeLabel: 'Size',
+          baseSize: 7.0,
+          stepSize: 1.0,
+          percentPerStep: 2.5,
+        },
+      ];
+    } else if (!Array.isArray(doc.sizingConfig)) {
+      doc.sizingConfig = [
+        {
+          sizeType: doc.sizingConfig.sizeType || '',
+          isScalable: Boolean(doc.sizingConfig.isScalable),
+          sizeLabel: doc.sizingConfig.sizeLabel || 'Size',
+          baseSize: Number(doc.sizingConfig.baseSize ?? 7.0),
+          stepSize: Number(doc.sizingConfig.stepSize ?? 1.0),
+          percentPerStep: Number(doc.sizingConfig.percentPerStep ?? 2.5),
+        },
+      ];
     }
     if (doc.order === undefined) doc.order = 0;
     const hasExistingPromoBanners = Array.isArray(doc.promoBanners) && doc.promoBanners.length > 0;

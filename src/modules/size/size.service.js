@@ -25,6 +25,9 @@ class SizeService {
     }
 
     if (categoryId) data.categoryId = categoryId;
+    if (data.sizeType !== undefined) {
+      data.sizeType = String(data.sizeType || '').trim();
+    }
     delete data.category;
     delete data.subType;
     delete data.subTypeId;
@@ -35,7 +38,7 @@ class SizeService {
   // ------------------------------- get one size ----------------------------
   async getOne(id) {
     const item = await Size.findOne({ _id: id })
-      .populate('categoryId', 'name slug type')
+      .populate('categoryId', 'name slug type sizingConfig')
       .lean();
 
     if (!item) {
@@ -62,7 +65,7 @@ class SizeService {
 
     const [items, total] = await Promise.all([
       Size.find(filter)
-        .populate('categoryId', 'name slug type')
+        .populate('categoryId', 'name slug type sizingConfig')
         .sort({ 'meta.createdAt': -1 })
         .skip(skip)
         .limit(limit)
@@ -82,9 +85,9 @@ class SizeService {
     }
 
     return await Size.find(filter)
-      .populate('categoryId', 'name slug type')
+      .populate('categoryId', 'name slug type sizingConfig')
       .sort({ name: 1 })
-      .select('_id name categoryId status')
+      .select('_id name categoryId sizeType status')
       .lean();
   }
 
@@ -108,6 +111,9 @@ class SizeService {
     }
 
     if (categoryId) data.categoryId = categoryId;
+    if (data.sizeType !== undefined) {
+      data.sizeType = String(data.sizeType || '').trim();
+    }
     delete data.category;
     delete data.subType;
     delete data.subTypeId;
@@ -116,7 +122,7 @@ class SizeService {
       { _id: id },
       { $set: data },
       { returnDocument: 'after', runValidators: true }
-    ).populate('categoryId', 'name slug type');
+    ).populate('categoryId', 'name slug type sizingConfig');
 
     if (!item) {
       throw new ApiError(404, 'Size not found');

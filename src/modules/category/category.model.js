@@ -21,6 +21,11 @@ const promoBannerSchema = new mongoose.Schema(
 
 const sizingConfigSchema = new mongoose.Schema(
   {
+    sizeType: {
+      type: String,
+      trim: true,
+      default: '',
+    },
     isScalable: {
       type: Boolean,
       default: false,
@@ -90,14 +95,17 @@ const categorySchema = new mongoose.Schema(
       default: 'category',
     },
     sizingConfig: {
-      type: sizingConfigSchema,
-      default: () => ({
-        isScalable: false,
-        sizeLabel: 'Size',
-        baseSize: 7.0,
-        stepSize: 1.0,
-        percentPerStep: 2.5,
-      }),
+      type: [sizingConfigSchema],
+      default: () => [
+        {
+          sizeType: '',
+          isScalable: false,
+          sizeLabel: 'Size',
+          baseSize: 7.0,
+          stepSize: 1.0,
+          percentPerStep: 2.5,
+        },
+      ],
     },
     order: {
       type: Number,

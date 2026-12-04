@@ -77,10 +77,28 @@ function sanitizePromoBanners(promoBanners, { includeKey = true } = {}) {
   }));
 }
 
+function sanitizeSizingConfig(raw) {
+  if (raw === undefined) return undefined;
+  const list = Array.isArray(raw) ? raw : [raw];
+  return list
+    .filter((item) => item && typeof item === 'object')
+    .map((item) => ({
+      sizeType: String(item.sizeType || '').trim(),
+      isScalable: Boolean(item.isScalable),
+      sizeLabel: String(item.sizeLabel || 'Size').trim() || 'Size',
+      baseSize: Number(item.baseSize ?? 7.0),
+      stepSize: Number(item.stepSize ?? 1.0) || 1.0,
+      percentPerStep: Number(item.percentPerStep ?? 2.5),
+    }));
+}
+
 class CategoryService {
   // ------------------------------- create category ----------------------------
   async create(data) {
     normalizeSizeChart(data);
+    if (data.sizingConfig !== undefined) {
+      data.sizingConfig = sanitizeSizingConfig(data.sizingConfig);
+    }
     if (data.order === undefined || data.order === null || data.order === '') {
       const lastCat = await Category.findOne({ 'meta.deletedAt': null })
         .sort({ order: -1 })
@@ -177,6 +195,9 @@ class CategoryService {
   // ------------------------------- update category ----------------------------
   async update(id, data) {
     normalizeSizeChart(data);
+    if (data.sizingConfig !== undefined) {
+      data.sizingConfig = sanitizeSizingConfig(data.sizingConfig);
+    }
     if (data.order !== undefined) data.order = Number(data.order) || 0;
     const item = await Category.findOneAndUpdate(
       { _id: id },

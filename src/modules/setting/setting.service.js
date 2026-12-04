@@ -2,7 +2,7 @@ const Setting = require('./setting.model');
 const topAnnouncementService = require('../topAnnouncement/topAnnouncement.service');
 
 const STOREFRONT_SETTING_FIELDS =
-  '-_id selectedFrontend seasonalEffect businessDetails.companyName businessDetails.emailAddress businessDetails.mobileNumber businessDetails.storeAddress businessDetails.playStoreUrl businessDetails.appStoreUrl businessDetails.manufacturer businessDetails.countryOfOrigin logoImage.url mobileLogoImage.url certificateImage.url loginModalImage.url trustBadges.title trustBadges.image.url trustBadges.order themeColors socialProof socialMedia topAnnouncement birthstones featuredIn currency store otpSettings footerLinks footerConfig';
+  '-_id selectedFrontend seasonalEffect businessDetails.companyName businessDetails.emailAddress businessDetails.mobileNumber businessDetails.storeAddress businessDetails.playStoreUrl businessDetails.appStoreUrl businessDetails.manufacturer businessDetails.countryOfOrigin logoImage.url mobileLogoImage.url certificateImage.url loginModalImage.url trustBadges.title trustBadges.image.url trustBadges.order themeColors socialProof socialMedia topAnnouncement featureFlags featuredIn footerLinks footerConfig';
 
 const DEFAULT_FOOTER_CONFIG = {
   brandTitle: 'Explore',
@@ -68,6 +68,14 @@ class SettingService {
       } catch (_) { }
     }
 
+      // Fallback hydration if legacy top-level bankDetails exists
+    if (setting.bankDetails && typeof setting.bankDetails === 'object') {
+      setting.businessDetails = {
+        ...setting.bankDetails,
+        ...(setting.businessDetails || {}),
+      };
+    }
+
     return setting;
   }
 
@@ -114,17 +122,15 @@ class SettingService {
         showAppLinks: setting.footerConfig?.showAppLinks !== false,
         showPaymentBadges: setting.footerConfig?.showPaymentBadges !== false,
       },
-      birthstones: {
-        showOnStorefront: setting.birthstones?.showOnStorefront === true,
+      featureFlags: {
+        showBirthstones: setting.featureFlags?.showBirthstones === true,
+        showCurrency: setting.featureFlags?.showCurrency !== false,
+        showStoreLocator: setting.featureFlags?.showStoreLocator !== false,
+        enableRegistrationOtp: setting.featureFlags?.enableRegistrationOtp !== false,
+        enableOrderOtp: setting.featureFlags?.enableOrderOtp !== false,
       },
       featuredIn: {
         showOnStorefront: setting.featuredIn?.showOnStorefront !== false,
-      },
-      currency: {
-        showOnStorefront: setting.currency?.showOnStorefront !== false,
-      },
-      store: {
-        showOnStorefront: setting.store?.showOnStorefront !== false,
       },
       topAnnouncement: {
         isEnabled: Boolean(announcement?.isEnabled ?? setting.topAnnouncement?.isEnabled),
@@ -150,6 +156,19 @@ class SettingService {
       data.footerLinks = normalizeFooterLinksPayload(data.footerLinks);
     }
 
+    // Normalize any legacy bankDetails payloads into businessDetails
+    const incomingLegacyBank = data.bankDetails || data.businessDetails?.bankDetails;
+    if (incomingLegacyBank && typeof incomingLegacyBank === 'object') {
+      data.businessDetails = {
+        ...(data.businessDetails || {}),
+        ...(incomingLegacyBank.bankName !== undefined ? { bankName: incomingLegacyBank.bankName } : {}),
+        ...(incomingLegacyBank.bankAccountNumber !== undefined ? { bankAccountNumber: incomingLegacyBank.bankAccountNumber } : {}),
+        ...(incomingLegacyBank.ifscCode !== undefined ? { ifscCode: incomingLegacyBank.ifscCode } : {}),
+      };
+      delete data.bankDetails;
+      delete data.businessDetails.bankDetails;
+    }
+
     let settings = await Setting.findOne({ 'meta.deletedAt': null });
     if (!settings) {
       settings = await Setting.create({
@@ -162,14 +181,10 @@ class SettingService {
         'socialProof',
         'businessDetails',
         'themeColors',
-        'bankDetails',
         'mediaCompression',
         'topAnnouncement',
-        'birthstones',
+        'featureFlags',
         'featuredIn',
-        'currency',
-        'store',
-        'otpSettings',
         'footerLinks',
         'footerConfig',
         'newsletter',
@@ -187,7 +202,7 @@ class SettingService {
         }
       });
 
-      // Flat form field aliases for businessDetails
+      // Flat form field aliases for businessDetails (including monetary settlement bank fields)
       if (
         data.companyName !== undefined ||
         data.emailAddress !== undefined ||
@@ -198,7 +213,10 @@ class SettingService {
         data.playStoreUrl !== undefined ||
         data.appStoreUrl !== undefined ||
         data.manufacturer !== undefined ||
-        data.countryOfOrigin !== undefined
+        data.countryOfOrigin !== undefined ||
+        data.bankName !== undefined ||
+        data.bankAccountNumber !== undefined ||
+        data.ifscCode !== undefined
       ) {
         settings.businessDetails = {
           ...(settings.businessDetails?.toObject ? settings.businessDetails.toObject() : (settings.businessDetails || {})),
@@ -212,19 +230,11 @@ class SettingService {
           ...(data.appStoreUrl !== undefined ? { appStoreUrl: data.appStoreUrl } : {}),
           ...(data.manufacturer !== undefined ? { manufacturer: data.manufacturer } : {}),
           ...(data.countryOfOrigin !== undefined ? { countryOfOrigin: data.countryOfOrigin } : {}),
-        };
-        settings.markModified('businessDetails');
-      }
-
-      // Flat form field aliases for bankDetails
-      if (data.bankName !== undefined || data.bankAccountNumber !== undefined || data.ifscCode !== undefined) {
-        settings.bankDetails = {
-          ...(settings.bankDetails?.toObject ? settings.bankDetails.toObject() : (settings.bankDetails || {})),
           ...(data.bankName !== undefined ? { bankName: data.bankName } : {}),
           ...(data.bankAccountNumber !== undefined ? { bankAccountNumber: data.bankAccountNumber } : {}),
           ...(data.ifscCode !== undefined ? { ifscCode: data.ifscCode } : {}),
         };
-        settings.markModified('bankDetails');
+        settings.markModified('businessDetails');
       }
 
       // Top-level fields (logoImage, mobileLogoImage, certificateImage, loginModalImage, trustBadges, paymentProvider, currentThemeId)

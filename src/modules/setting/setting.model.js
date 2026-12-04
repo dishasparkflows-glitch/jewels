@@ -69,6 +69,19 @@ const settingSchema = new mongoose.Schema(
         trim: true,
         default: '',
       },
+      // Monetary Settlement
+      bankName: {
+        type: String,
+        trim: true,
+      },
+      bankAccountNumber: {
+        type: String,
+        trim: true,
+      },
+      ifscCode: {
+        type: String,
+        trim: true,
+      },
     },
     logoImage: {
       url: { type: String, default: '' },
@@ -110,22 +123,6 @@ const settingSchema = new mongoose.Schema(
       enum: ['razorpay', 'ccavenue', 'cashfree', 'phonepe'],
       default: 'razorpay',
       trim: true,
-    },
-
-    // Monetary Settlement
-    bankDetails: {
-      bankName: {
-        type: String,
-        trim: true,
-      },
-      bankAccountNumber: {
-        type: String,
-        trim: true,
-      },
-      ifscCode: {
-        type: String,
-        trim: true,
-      },
     },
 
     // Active Storefront Frontend Template (e.g. 'frontend-a', 'frontend-b', 'frontend-c')
@@ -245,10 +242,26 @@ const settingSchema = new mongoose.Schema(
       },
     },
 
-    // Birthstone Showcase Settings
-    birthstones: {
+    // Feature & Storefront Visibility Flags
+    featureFlags: {
       _id: false,
-      showOnStorefront: {
+      showBirthstones: {
+        type: Boolean,
+        default: true,
+      },
+      showCurrency: {
+        type: Boolean,
+        default: true,
+      },
+      showStoreLocator: {
+        type: Boolean,
+        default: true,
+      },
+      enableRegistrationOtp: {
+        type: Boolean,
+        default: true,
+      },
+      enableOrderOtp: {
         type: Boolean,
         default: true,
       },
@@ -258,37 +271,6 @@ const settingSchema = new mongoose.Schema(
     featuredIn: {
       _id: false,
       showOnStorefront: {
-        type: Boolean,
-        default: true,
-      },
-    },
-
-    // Currency Switcher Display Settings
-    currency: {
-      _id: false,
-      showOnStorefront: {
-        type: Boolean,
-        default: true,
-      },
-    },
-
-    // Store Locator Display Settings
-    store: {
-      _id: false,
-      showOnStorefront: {
-        type: Boolean,
-        default: true,
-      },
-    },
-
-    // OTP Verification & Security Settings
-    otpSettings: {
-      _id: false,
-      enableRegistrationOtp: {
-        type: Boolean,
-        default: true,
-      },
-      enableOrderOtp: {
         type: Boolean,
         default: true,
       },

@@ -201,7 +201,7 @@ class BannerService {
 
     if (queryParams.platform) {
       filter.$or = [
-        { 'display.platform': queryParams.platform },
+        { 'display.platform': { $in: [queryParams.platform, 'common', null] } },
         { 'display.type': 'mobileappbanner' },
       ];
     }

@@ -238,7 +238,14 @@ const SYSTEM_MODULES = [
     title: 'Banners',
     group: 'Storefront',
     path: '/banners',
-    apiPrefixes: ['/banners', '/top-announcements'],
+    apiPrefixes: ['/banners'],
+  },
+  {
+    id: 'top-announcements',
+    title: 'Top Announcements',
+    group: 'Storefront & Promotions',
+    path: '/top-announcements',
+    apiPrefixes: ['/top-announcements', '/settings'],
   },
   {
     id: 'celebrate-gifts',

@@ -6,13 +6,6 @@ const themeMedia = require('./themeMedia');
 const Setting = require('../setting/setting.model');
 const TIMEZONE = 'Asia/Kolkata';
 
-const snapshotOf = (theme) => ({
-  id: String(theme._id),
-  name: theme.name,
-  code: theme.code,
-  description: theme.description || '',
-});
-
 class ThemeService {
   async validateConfig() {
     return;
@@ -134,10 +127,6 @@ class ThemeService {
     theme.meta.updatedBy = actorId;
     theme.meta.updatedAt = new Date();
     await theme.save();
-    if (theme.status === 'scheduled' || theme.status === 'active') {
-      theme.publishedSnapshot = snapshotOf(theme);
-      await theme.save();
-    }
     return theme;
   }
 
@@ -152,9 +141,6 @@ class ThemeService {
   }
 
   async setActive(theme, actorId) {
-    if (!theme.publishedSnapshot) {
-      theme.publishedSnapshot = snapshotOf(theme);
-    }
     await Setting.updateOne(
       { 'meta.deletedAt': null },
       { $set: { currentThemeId: theme._id } }
@@ -194,12 +180,10 @@ class ThemeService {
     if (startAt && startAt > new Date()) {
       theme.schedule = { startAt, endAt, fallbackThemeId: data.fallbackThemeId || null };
       theme.status = 'scheduled';
-      theme.publishedSnapshot = snapshotOf(theme);
       await theme.save();
       return { theme, scheduled: true };
     }
     theme.schedule = { startAt: null, endAt, fallbackThemeId: data.fallbackThemeId || null };
-    theme.publishedSnapshot = snapshotOf(theme);
     await theme.save();
     return { ...(await this.setActive(theme, actorId)), scheduled: false };
   }

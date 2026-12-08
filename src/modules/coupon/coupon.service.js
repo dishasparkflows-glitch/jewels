@@ -180,6 +180,24 @@ class CouponService {
     };
   }
 
+  // ------------------------------- increment coupon usage ----------------------------
+  async incrementUsage(couponId) {
+    if (!couponId) return null;
+    return Coupon.findOneAndUpdate(
+      {
+        _id: couponId,
+        $or: [
+          { 'usage.usageLimit': null },
+          { 'usage.usageLimit': { $exists: false } },
+          { 'usage.usageLimit': { $lte: 0 } },
+          { $expr: { $lt: [{ $ifNull: ['$usage.usedCount', 0] }, '$usage.usageLimit'] } },
+        ],
+      },
+      { $inc: { 'usage.usedCount': 1 } },
+      { returnDocument: 'after' }
+    );
+  }
+
   // ------------------------------- update coupon ----------------------------
   async update(id, data) {
     if (data.coupon?.code) {

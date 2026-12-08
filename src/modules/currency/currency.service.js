@@ -2,6 +2,39 @@ const https = require('https');
 const Currency = require('./currency.model');
 const ApiError = require('../../utils/ApiError');
 const { getPagination, getPaginationMeta } = require('../../utils/pagination');
+const { extractClientIp, fetchCountryCodeFromIp } = require('../../utils/ipinfo');
+
+const FALLBACK_INR_CURRENCY = Object.freeze({
+  code: 'INR',
+  name: 'Indian Rupee',
+  symbol: '₹',
+  countryCode: 'IN',
+  exchangeRate: 1,
+});
+
+function formatDefaultCurrency(doc) {
+  if (!doc) return { ...FALLBACK_INR_CURRENCY };
+  const code = String(doc.currencyInfo?.code || '').trim().toUpperCase();
+  if (!code) return { ...FALLBACK_INR_CURRENCY };
+  const isBase = Boolean(doc.settings?.isBaseCurrency) || code === 'INR';
+  const rawRate = Number(doc.exchangeRate?.rate);
+  const rawInrRate = Number(doc.exchangeRate?.inrRate);
+  const exchangeRate = isBase
+    ? 1
+    : Number.isFinite(rawRate) && rawRate > 0
+      ? rawRate
+      : Number.isFinite(rawInrRate) && rawInrRate > 0
+        ? 1 / rawInrRate
+        : 1;
+
+  return {
+    code,
+    name: doc.currencyInfo?.name || code,
+    symbol: doc.currencyInfo?.symbol || code,
+    countryCode: String(doc.currencyInfo?.countryCode || '').trim().toUpperCase(),
+    exchangeRate,
+  };
+}
 
 function fetchForexRates() {
   return new Promise((resolve) => {
@@ -358,6 +391,50 @@ class CurrencyService {
 
     return currency;
   }
+
+  // ------------------------------- resolve default currency by IP ----------------------------
+  async resolveDefaultCurrency(req, options = {}) {
+    try {
+      const detectedCountry = options.countryCode
+        ? String(options.countryCode).trim().toUpperCase()
+        : await fetchCountryCodeFromIp(extractClientIp(req), options);
+
+      const activeCurrencies = Array.isArray(options.activeCurrencies)
+        ? options.activeCurrencies
+        : await Currency.find({
+            'settings.isActive': true,
+            'meta.deletedAt': null,
+          })
+            .select('currencyInfo exchangeRate settings')
+            .sort({
+              'settings.sortOrder': 1,
+              'settings.isBaseCurrency': -1,
+              'currencyInfo.code': 1,
+            })
+            .lean();
+
+      if (detectedCountry && /^[A-Z]{2}$/.test(detectedCountry)) {
+        const matched = activeCurrencies.find(
+          (doc) => String(doc.currencyInfo?.countryCode || '').trim().toUpperCase() === detectedCountry
+        );
+        if (matched) {
+          return formatDefaultCurrency(matched);
+        }
+      }
+
+      const baseCurrency =
+        activeCurrencies.find((doc) => doc.settings?.isBaseCurrency) ||
+        activeCurrencies.find((doc) => String(doc.currencyInfo?.code || '').trim().toUpperCase() === 'INR');
+
+      return formatDefaultCurrency(baseCurrency);
+    } catch {
+      return { ...FALLBACK_INR_CURRENCY };
+    }
+  }
 }
 
-module.exports = new CurrencyService();
+const currencyService = new CurrencyService();
+currencyService.FALLBACK_INR_CURRENCY = FALLBACK_INR_CURRENCY;
+currencyService.formatDefaultCurrency = formatDefaultCurrency;
+
+module.exports = currencyService;

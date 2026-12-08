@@ -25,8 +25,9 @@ function getInvoiceEmailHtml({ order, setting, invoiceUrl }) {
   const totalFormatted = formatCurrency(totalAmount);
 
   const orderId = order?._id || order?.id || orderNumber;
+  const cleanWebUrl = String(brand.webUrl || '').replace(/\/+$/, '');
   const downloadUrl = sanitizeEmailUrl(
-    invoiceUrl || `${brand.webUrl}/profile?orderId=${encodeURIComponent(String(orderId))}`,
+    invoiceUrl || `${cleanWebUrl}/profile?orderId=${encodeURIComponent(String(orderId))}`,
     brand.webUrl
   );
 

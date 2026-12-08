@@ -5,18 +5,39 @@ const ApiResponse = require('../../utils/ApiResponse');
 class CurrencyController {
     // ------------------------------- get currency lookup ----------------------------
   getLookup = catchAsync(async (req, res) => {
-    const items = await currencyService.getLookup(req.query);
-    ApiResponse.success(res, items, 'Currency lookup list retrieved');
+    const [items, defaultCurrency] = await Promise.all([
+      currencyService.getLookup(req.query),
+      currencyService.resolveDefaultCurrency(req),
+    ]);
+    return res.status(200).json({
+      success: true,
+      message: 'Currency lookup list retrieved',
+      defaultCurrency,
+      data: items,
+    });
   });
 
     // ------------------------------- get all currencies ----------------------------
   getAll = catchAsync(async (req, res) => {
-    const { items, pagination } = await currencyService.getAll(req.query);
+    const [{ items, pagination }, defaultCurrency] = await Promise.all([
+      currencyService.getAll(req.query),
+      currencyService.resolveDefaultCurrency(req),
+    ]);
     if (req.query.page && req.query.limit) {
-      ApiResponse.paginated(res, items, pagination, 'Currencies retrieved successfully');
-    } else {
-      ApiResponse.success(res, { items, pagination }, 'Currencies retrieved successfully');
+      return res.status(200).json({
+        success: true,
+        message: 'Currencies retrieved successfully',
+        defaultCurrency,
+        data: items,
+        pagination,
+      });
     }
+    return res.status(200).json({
+      success: true,
+      message: 'Currencies retrieved successfully',
+      defaultCurrency,
+      data: { items, pagination },
+    });
   });
 
     // ------------------------------- get single currency ----------------------------

@@ -11,6 +11,7 @@ const { generateInvoicePDF } = require('../../utils/invoiceGenerator');
 const { getInvoiceEmailHtml } = require('../../template');
 const { isTestPaymentUser } = require('../../utils/testPaymentUtils');
 const ApiError = require('../../utils/ApiError');
+const { PORT, NODE_ENV, URL } = require('../../config/env');
 const { ROLES } = require('../../config/constants');
 const { getPagination, getPaginationMeta } = require('../../utils/pagination');
 const {
@@ -25,6 +26,7 @@ const {
   buildCustomerInfo,
   generateOrderAccessToken,
   checkOrderAccess,
+  buildUserOwnershipFilter,
   buildUserOrderFilters,
   buildAdminOrderFilters,
 } = require('./order.utils');
@@ -198,6 +200,11 @@ class OrderService {
     order.payment.status = 'pending';
     await order.save();
 
+    // Increment coupon usage count when a coupon was applied to this order
+    if (appliedCoupon?.couponId) {
+      await couponService.incrementUsage(appliedCoupon.couponId);
+    }
+
     // Clear user's cart
     if (effectiveUserId) {
       await Cart.updateOne(
@@ -256,7 +263,7 @@ class OrderService {
   }
 
   // ------------------------------- dispatch invoice ----------------------------
-  async dispatchInvoice(orderId, methods = ['email', 'whatsapp']) {
+  async dispatchInvoice(orderId, methods = ['email', 'whatsapp'], requestOrigin = null) {
     const order = await this.getOrderForInvoice(orderId);
     const setting = await this.getStoreSetting();
     const pdfBuffer = await generateInvoicePDF(order, { setting });
@@ -268,6 +275,14 @@ class OrderService {
     const filename = `${brandPrefix}_INVOICE_${safeOrderNum}.pdf`;
     const dispatched = [];
     const errors = [];
+
+    const rawBaseUrl =
+      NODE_ENV === 'production'
+        ? URL.BACKEND_URL || requestOrigin
+        : requestOrigin || `http://localhost:${PORT || 9900}`;
+    const cleanBaseUrl = String(rawBaseUrl || '').replace(/\/+$/, '');
+    const accessToken = generateOrderAccessToken(order);
+    const invoiceUrl = `${cleanBaseUrl}/api/orders/${order._id}/invoice?token=${encodeURIComponent(accessToken)}`;
 
     // 1. Email Dispatch
     if (methods.includes('email')) {
@@ -282,7 +297,7 @@ class OrderService {
             to: recipientEmail,
             subject: `${brandName}: Invoice for Order #${order.orderNumber}`,
             text: `Dear Customer,\n\nPlease find attached your tax invoice for Order #${order.orderNumber}.\n\nThank you for choosing ${brandName}.\n\nWarm regards,\n${brandName} Team`,
-            html: getInvoiceEmailHtml({ order, setting }),
+            html: getInvoiceEmailHtml({ order, setting, invoiceUrl }),
             attachments: [
               {
                 filename,
@@ -377,10 +392,19 @@ class OrderService {
   async getMyOrders(userId, queryParams = {}, userEmail = null) {
     const { page, limit, skip } = getPagination(queryParams);
     const filter = buildUserOrderFilters(userId, queryParams, userEmail);
+    const ownershipFilter = buildUserOwnershipFilter(userId, userEmail);
+    const sortSpec =
+      queryParams.sortBy === 'oldest'
+        ? { 'meta.createdAt': 1, 'orderTimeline.placed.at': 1, _id: 1 }
+        : queryParams.sortBy === 'amount_desc'
+          ? { 'pricing.total': -1, _id: -1 }
+          : queryParams.sortBy === 'amount_asc'
+            ? { 'pricing.total': 1, _id: 1 }
+            : { 'meta.createdAt': -1, 'orderTimeline.placed.at': -1, _id: -1 };
 
-    const [items, total] = await Promise.all([
+    const [items, total, statusAgg] = await Promise.all([
       Order.find(filter)
-        .sort({ 'meta.createdAt': -1, _id: -1 })
+        .sort(sortSpec)
         .skip(skip)
         .limit(limit)
         .populate('items.refId', 'basicInfo media assets ornate colorImages sku title image carat')
@@ -389,9 +413,38 @@ class OrderService {
         .populate('orderTimeline.cancelled.by', 'profile.firstName profile.lastName auth.email role')
         .lean(),
       Order.countDocuments(filter),
+      Order.aggregate([
+        { $match: ownershipFilter },
+        {
+          $group: {
+            _id: { $toLower: '$orderStatus' },
+            count: { $sum: 1 },
+          },
+        },
+      ]),
     ]);
 
-    return { items, pagination: getPaginationMeta(total, page, limit) };
+    const statusCounts = {
+      all: 0,
+      pending: 0,
+      processing: 0,
+      delivered: 0,
+      cancelled: 0,
+      returned: 0,
+    };
+    for (const row of statusAgg) {
+      const cnt = Number(row.count) || 0;
+      statusCounts.all += cnt;
+      const st = String(row._id || '').toLowerCase();
+      if (st === 'pending') statusCounts.pending += cnt;
+      else if (['processing', 'accepted', 'shipped', 'out_for_delivery'].includes(st)) {
+        statusCounts.processing += cnt;
+      } else if (st === 'delivered') statusCounts.delivered += cnt;
+      else if (st === 'cancelled') statusCounts.cancelled += cnt;
+      else if (st === 'returned') statusCounts.returned += cnt;
+    }
+
+    return { items, pagination: getPaginationMeta(total, page, limit), statusCounts };
   }
 
   // ------------------------------- get all orders ----------------------------

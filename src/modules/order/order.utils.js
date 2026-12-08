@@ -291,7 +291,7 @@ function checkOrderAccess(order, user = null, accessToken = null) {
 }
 
 // ------------------------------- build user order filters ----------------------------
-function buildUserOrderFilters(userId, queryParams = {}, userEmail = null) {
+function buildUserOwnershipFilter(userId, userEmail = null) {
   const filter = {
     'meta.deletedAt': null
   };
@@ -321,22 +321,47 @@ function buildUserOrderFilters(userId, queryParams = {}, userEmail = null) {
     ];
   }
 
-  if (queryParams.orderStatus && queryParams.orderStatus !== 'all') {
-    const statusVal = String(queryParams.orderStatus).toLowerCase();
+  return filter;
+}
+
+function buildUserOrderFilters(userId, queryParams = {}, userEmail = null) {
+  const filter = buildUserOwnershipFilter(userId, userEmail);
+
+  const requestedStatus = queryParams.orderStatus || queryParams.status;
+  if (requestedStatus && requestedStatus !== 'all') {
+    const statusVal = String(requestedStatus).toLowerCase();
     if (statusVal === 'pending') {
       filter.orderStatus = 'pending';
     } else if (statusVal === 'processing') {
       filter.orderStatus = {
-        $in: ['processing', 'shipped', 'out_for_delivery']
+        $in: ['processing', 'accepted', 'shipped', 'out_for_delivery']
       };
     } else if (statusVal.includes(',')) {
       filter.orderStatus = { $in: statusVal.split(',').map((s) => s.trim()) };
     } else {
-      filter.orderStatus = queryParams.orderStatus;
+      filter.orderStatus = statusVal;
     }
   }
-  if (queryParams.paymentStatus) {
+  if (queryParams.paymentStatus && queryParams.paymentStatus !== 'all') {
     filter['payment.status'] = queryParams.paymentStatus;
+  }
+  if (queryParams.paymentMethod && queryParams.paymentMethod !== 'all') {
+    filter['payment.method'] = queryParams.paymentMethod;
+  }
+
+  const searchRaw = String(queryParams.search || '').trim();
+  if (searchRaw) {
+    const escaped = searchRaw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const reg = new RegExp(escaped, 'i');
+    filter.$and = [
+      {
+        $or: [
+          { orderNumber: reg },
+          { 'items.title': reg },
+          { 'items.sku': reg }
+        ]
+      }
+    ];
   }
 
   return filter;
@@ -410,6 +435,7 @@ module.exports = {
   generateOrderAccessToken,
   verifyOrderAccessToken,
   checkOrderAccess,
+  buildUserOwnershipFilter,
   buildUserOrderFilters,
   buildAdminOrderFilters
 };

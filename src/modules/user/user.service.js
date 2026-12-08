@@ -69,32 +69,72 @@ class UserService {
     return formattedUser;
   }
 
+  normalizeProfilePhone(profile) {
+    if (!profile) return;
+
+    if (profile.phone) {
+      const phoneStr = String(profile.phone).trim();
+      const match = phoneStr.match(/^(\+\d{1,4})[\s.-]?(\d+)$/);
+      if (match) {
+        if (!profile.countryCode) {
+          profile.countryCode = match[1];
+        }
+        profile.phone = match[2];
+      } else {
+        profile.phone = phoneStr.replace(/^\+\d{1,4}\s*/, '').replace(/\s+/g, '');
+      }
+    }
+
+    if (profile.countryCode) {
+      const codeStr = String(profile.countryCode).trim();
+      profile.countryCode = codeStr.startsWith('+') ? codeStr : `+${codeStr}`;
+    }
+  }
+
+  async ensureUniqueContact({ email, phone, excludeUserId = null }) {
+    const baseFilter = excludeUserId ? { _id: { $ne: excludeUserId } } : {};
+
+    if (email) {
+      const existingEmailUser = await User.findOne({
+        ...baseFilter,
+        'auth.email': email,
+      });
+      if (existingEmailUser) {
+        throw new ApiError(409, excludeUserId ? 'Email is already in use' : 'Email already registered');
+      }
+    }
+
+    if (phone) {
+      const normalizedPhone = String(phone).trim();
+      const digits = normalizedPhone.replace(/\D/g, '').trim();
+      if (digits) {
+        const existingPhoneUser = await User.findOne({
+          ...baseFilter,
+          $or: [{ 'profile.phone': digits }, { 'profile.phone': normalizedPhone }],
+          'meta.deletedAt': null,
+        });
+        if (existingPhoneUser) {
+          throw new ApiError(
+            409,
+            excludeUserId ? 'Mobile number is already in use' : 'Mobile number already registered'
+          );
+        }
+      }
+    }
+  }
+
   // ------------------------------- create user ----------------------------
   async create(data) {
     if (data.auth?.email) {
       data.auth.email = data.auth.email.trim().toLowerCase();
-      const existingUser = await User.findOne({ 'auth.email': data.auth.email });
-      if (existingUser) throw new ApiError(409, 'Email already registered');
     }
 
-    if (data.profile) {
-      if (data.profile.phone) {
-        const phoneStr = String(data.profile.phone).trim();
-        const match = phoneStr.match(/^(\+\d{1,4})[\s.-]?(\d+)$/);
-        if (match) {
-          if (!data.profile.countryCode) {
-            data.profile.countryCode = match[1];
-          }
-          data.profile.phone = match[2];
-        } else {
-          data.profile.phone = phoneStr.replace(/^\+\d{1,4}\s*/, '').replace(/\s+/g, '');
-        }
-      }
-      if (data.profile.countryCode) {
-        const codeStr = String(data.profile.countryCode).trim();
-        data.profile.countryCode = codeStr.startsWith('+') ? codeStr : `+${codeStr}`;
-      }
-    }
+    this.normalizeProfilePhone(data.profile);
+
+    await this.ensureUniqueContact({
+      email: data.auth?.email,
+      phone: data.profile?.phone,
+    });
 
     const user = await User.create(data);
     return this.formatUser(user);
@@ -123,34 +163,17 @@ class UserService {
     delete data.password;
     if (data.auth) delete data.auth.password;
 
-    if (data.profile) {
-      if (data.profile.phone) {
-        const phoneStr = String(data.profile.phone).trim();
-        const match = phoneStr.match(/^(\+\d{1,4})[\s.-]?(\d+)$/);
-        if (match) {
-          if (!data.profile.countryCode) {
-            data.profile.countryCode = match[1];
-          }
-          data.profile.phone = match[2];
-        } else {
-          data.profile.phone = phoneStr.replace(/^\+\d{1,4}\s*/, '').replace(/\s+/g, '');
-        }
-      }
-      if (data.profile.countryCode) {
-        const codeStr = String(data.profile.countryCode).trim();
-        data.profile.countryCode = codeStr.startsWith('+') ? codeStr : `+${codeStr}`;
-      }
-    }
-
-    // Validate email uniqueness if email is being updated
     if (data.auth?.email) {
       data.auth.email = data.auth.email.trim().toLowerCase();
-      const duplicate = await User.findOne({
-        _id: { $ne: id },
-        'auth.email': data.auth.email,
-      });
-      if (duplicate) throw new ApiError(409, 'Email is already in use');
     }
+
+    this.normalizeProfilePhone(data.profile);
+
+    await this.ensureUniqueContact({
+      email: data.auth?.email,
+      phone: data.profile?.phone,
+      excludeUserId: id,
+    });
 
     // Flatten nested objects into dot-notation for atomic MongoDB $set
     const updateFields = this.toDotNotation(data);

@@ -150,4 +150,9 @@ module.exports = {
 
   // Catalogue Recompute
   RECOMPUTE_SECRET_KEY: process.env.RECOMPUTE_SECRET_KEY,
+
+  // IPinfo Lite Geolocation
+  IPINFO: {
+    TOKEN: process.env.IPINFO_TOKEN || '',
+  },
 };

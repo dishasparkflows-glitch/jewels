@@ -11,7 +11,6 @@ const themeSchema = new mongoose.Schema(
       default: 'draft',
       index: true,
     },
-    publishedSnapshot: { type: mongoose.Schema.Types.Mixed, default: null },
     schedule: {
       startAt: { type: Date, default: null },
       endAt: { type: Date, default: null },

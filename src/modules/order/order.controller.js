@@ -81,7 +81,8 @@ class OrderController {
       return res.end(pdfBuffer);
     }
 
-    const result = await orderService.dispatchInvoice(orderId, methods);
+    const requestOrigin = req.get('host') ? `${req.protocol}://${req.get('host')}` : null;
+    const result = await orderService.dispatchInvoice(orderId, methods, requestOrigin);
     ApiResponse.success(
       res,
       result,

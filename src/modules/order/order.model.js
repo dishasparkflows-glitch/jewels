@@ -207,8 +207,7 @@ const orderSchema = new mongoose.Schema(
       }),
     },
     notes: {
-      type: String,
-      default: '',
+      type: String
     },
   },
   {

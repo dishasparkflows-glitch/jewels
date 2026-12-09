@@ -7,6 +7,15 @@ const Featured = require('../featured/featured.model');
 const GemstoneType = require('../gemstoneType/gemstoneType.model');
 const GemstoneShape = require('../gemstoneShape/gemstoneShape.model');
 const Birthstone = require('../birthstone/birthstone.model');
+const Product = require('../product/product.model');
+const { SHOP_FOR_OPTIONS } = require('../product/product.filters');
+const {
+  buildBaseListFilter,
+  resolveCategoryFilter,
+  buildGroupListingCondition,
+  buildDynamicCatalogFilters,
+} = require('../product/product.query');
+const { getEffectivePriceExpression } = require('../product/product.utils');
 const ApiError = require('../../utils/ApiError');
 
 const DEFAULT_PRICE_RANGES = [
@@ -219,6 +228,147 @@ async function loadAllFilterOptions() {
   };
 }
 
+async function buildOptionMatchPredicate(filterMeta, opt, effectivePrice) {
+  const key = String(filterMeta.key || '').trim();
+  const filterId = String(filterMeta.filterId || filterMeta.id || '').trim();
+  const optVal = opt.value || opt.name || opt._id;
+
+  if (key === 'category' || filterId === 'jewellery-types') {
+    const rawId = String(opt._id || '');
+    if (mongoose.isValidObjectId(rawId)) {
+      return { categoryIds: new mongoose.Types.ObjectId(rawId) };
+    }
+    const catFilter = await resolveCategoryFilter(String(optVal || ''));
+    return catFilter ? { categoryIds: catFilter } : null;
+  }
+
+  if (key === 'shopFor' || key === 'gender' || filterId === 'gender') {
+    const valLower = String(optVal || opt.name || '').toLowerCase();
+    const matched = SHOP_FOR_OPTIONS.find((o) => o.value === valLower);
+    const genders = matched
+      ? matched.genders
+      : valLower === 'unisex'
+        ? ['Unisex']
+        : [opt.name || optVal];
+    return { 'basicInfo.gender': { $in: genders } };
+  }
+
+  if (key === 'price' || filterMeta.type === 'range' || filterId === 'price-range') {
+    const hasMin = opt.min !== null && opt.min !== undefined && opt.min !== '';
+    const hasMax = opt.max !== null && opt.max !== undefined && opt.max !== '';
+    if (!hasMin && !hasMax) return null;
+    const bounds = [{ $ne: [effectivePrice, null] }];
+    if (hasMin) bounds.push({ $gte: [effectivePrice, Number(opt.min)] });
+    if (hasMax) bounds.push({ $lte: [effectivePrice, Number(opt.max)] });
+    return { $expr: { $and: bounds } };
+  }
+
+  if (key === 'birthMonth' || filterId === 'birthstones' || filterId === 'birthstone-months') {
+    const stoneTarget = String(opt.stoneName || opt.name || optVal || '').trim();
+    if (!stoneTarget) return null;
+    const conds = await buildDynamicCatalogFilters({ gemstone: stoneTarget });
+    return conds.length === 1 ? conds[0] : conds.length > 1 ? { $and: conds } : null;
+  }
+
+  if (!key || !optVal) return null;
+  const conds = await buildDynamicCatalogFilters({ [key]: String(optVal) });
+  return conds.length === 1 ? conds[0] : conds.length > 1 ? { $and: conds } : null;
+}
+
+async function attachStorefrontOptionCounts(cleanFilters, queryParams = {}, categoryId = null) {
+  if (!Array.isArray(cleanFilters) || cleanFilters.length === 0) return cleanFilters;
+
+  try {
+    const effectivePrice = getEffectivePriceExpression();
+    const baseStorefront = buildBaseListFilter({ status: 'approved', view: 'storefront' });
+    baseStorefront['visibility.web'] = true;
+
+    const globalGrouped = await buildGroupListingCondition({});
+    const globalFilter = {
+      ...baseStorefront,
+      $and: [...(baseStorefront.$and || []), globalGrouped.condition],
+    };
+
+    const hasMenuItem = queryParams.menuItem && mongoose.isValidObjectId(queryParams.menuItem);
+    const hasScope = Boolean(categoryId || hasMenuItem);
+
+    let scopedFilter = globalFilter;
+    if (hasScope) {
+      const scopedGrouped = await buildGroupListingCondition({
+        categoryParam: categoryId ? String(categoryId) : null,
+        categoryFilter: categoryId ? new mongoose.Types.ObjectId(String(categoryId)) : null,
+      });
+      scopedFilter = {
+        ...baseStorefront,
+        $and: [
+          ...(baseStorefront.$and || []),
+          scopedGrouped.condition,
+          ...(hasMenuItem ? [{ menuItemIds: new mongoose.Types.ObjectId(queryParams.menuItem) }] : []),
+        ],
+      };
+    }
+
+    const globalBranches = {};
+    const scopedBranches = {};
+    const branchLookup = new Map();
+
+    await Promise.all(
+      cleanFilters.map(async (f, fIdx) => {
+        const isCategoryFilter = f.key === 'category' || f.filterId === 'jewellery-types';
+        await Promise.all(
+          (f.options || []).map(async (opt, oIdx) => {
+            const branchKey = `f_${fIdx}_${oIdx}`;
+            const predicate = await buildOptionMatchPredicate(f, opt, effectivePrice);
+            if (!predicate) return;
+            const pipeline = [{ $match: predicate }, { $count: 'count' }];
+            if (isCategoryFilter || !hasScope) {
+              globalBranches[branchKey] = pipeline;
+              branchLookup.set(branchKey, 'global');
+            } else {
+              scopedBranches[branchKey] = pipeline;
+              branchLookup.set(branchKey, 'scoped');
+            }
+          })
+        );
+      })
+    );
+
+    const [globalAgg, scopedAgg] = await Promise.all([
+      Object.keys(globalBranches).length > 0
+        ? Product.aggregate([
+            { $match: Product.find(globalFilter).cast(Product) },
+            { $facet: globalBranches },
+          ])
+        : Promise.resolve([{}]),
+      hasScope && Object.keys(scopedBranches).length > 0
+        ? Product.aggregate([
+            { $match: Product.find(scopedFilter).cast(Product) },
+            { $facet: scopedBranches },
+          ])
+        : Promise.resolve([{}]),
+    ]);
+
+    const globalCounts = globalAgg[0] || {};
+    const scopedCounts = scopedAgg[0] || {};
+
+    return cleanFilters.map((f, fIdx) => ({
+      ...f,
+      options: (f.options || []).map((opt, oIdx) => {
+        const branchKey = `f_${fIdx}_${oIdx}`;
+        const bucket = branchLookup.get(branchKey) === 'scoped' ? scopedCounts : globalCounts;
+        const count = bucket[branchKey]?.[0]?.count ?? 0;
+        return {
+          ...opt,
+          count,
+        };
+      }),
+    }));
+  } catch (err) {
+    console.warn('[FilterService] Failed to compute option counts:', err.message);
+    return cleanFilters;
+  }
+}
+
 class FilterService {
   // ------------------------------- ensure default filters exist ----------------------------
   async ensureDefaultFilters() {
@@ -410,15 +560,26 @@ class FilterService {
           ...(opt.weight !== undefined ? { weight: opt.weight } : {}),
           ...(opt.imageUrl ? { imageUrl: opt.imageUrl } : {}),
           ...(opt.stoneName ? { stoneName: opt.stoneName } : {}),
+          ...(opt.colorCode ? { colorCode: opt.colorCode } : {}),
+          ...(opt.colorCodeEnd ? { colorCodeEnd: opt.colorCodeEnd } : {}),
+          ...(opt.swatchImage ? { swatchImage: opt.swatchImage } : {}),
+          ...(opt.code ? { code: opt.code } : {}),
+          ...(opt.iconSvg ? { iconSvg: opt.iconSvg } : {}),
         })),
       }))
       .sort((a, b) => a.order - b.order);
+
+    const filtersWithCounts = await attachStorefrontOptionCounts(
+      cleanFilters,
+      queryParams,
+      result.categoryId
+    );
 
     return {
       categoryId: result.categoryId,
       categoryName: result.categoryName,
       categorySlug: result.categorySlug,
-      filters: cleanFilters,
+      filters: filtersWithCounts,
     };
   }
   // ------------------------------- get all filters with categories ----------------------------

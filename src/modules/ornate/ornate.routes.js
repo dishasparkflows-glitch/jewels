@@ -17,6 +17,7 @@ router.post('/sync-labels', ornateController.syncLabels);
 router.post('/sync-sold', ornateController.syncSold);
 router.post('/sync-selected-sold', ornateController.syncSelectedSold);
 router.post('/sync-metal-rates', ornateController.syncMetalRates);
+router.post('/apply-markup', ornateController.applyMarkupPrices);
 router.get('/categories', ornateController.getCategories);
 router.get('/sold-labels', ornateController.getSoldLabels);
 

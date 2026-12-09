@@ -15,15 +15,6 @@ const gemstoneTypeSchema = new mongoose.Schema(
       lowercase: true,
       index: true,
     },
-    colorCode: {
-      type: String,
-      trim: true,
-      default: '#9966CC',
-    },
-    colorCodeEnd: {
-      type: String,
-      trim: true,
-    },
     swatchImage: {
       url: String,
       key: String,
@@ -68,9 +59,6 @@ const gemstoneTypeSchema = new mongoose.Schema(
 gemstoneTypeSchema.pre('save', function (next) {
   if (this.name && !this.slug) {
     this.slug = this.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
-  }
-  if (!this.colorCodeEnd) {
-    this.colorCodeEnd = this.colorCode;
   }
   next();
 });

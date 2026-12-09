@@ -6,7 +6,6 @@ const DiamondClarity = require('../diamondClarity/diamondClarity.model');
 const Featured = require('../featured/featured.model');
 const GemstoneType = require('../gemstoneType/gemstoneType.model');
 const GemstoneShape = require('../gemstoneShape/gemstoneShape.model');
-const Birthstone = require('../birthstone/birthstone.model');
 const Product = require('../product/product.model');
 const { SHOP_FOR_OPTIONS } = require('../product/product.filters');
 const {
@@ -112,14 +111,13 @@ function mapPriceRangesToOptions(priceRanges = []) {
 async function loadAllFilterOptions() {
   const activeFilter = { 'meta.deletedAt': null, status: 'active' };
 
-  const [diamondTypes, diamondClarities, collections, categories, gemstoneTypes, gemstoneShapes, birthstones] = await Promise.all([
+  const [diamondTypes, diamondClarities, collections, categories, gemstoneTypes, gemstoneShapes] = await Promise.all([
     DiamondType.find(activeFilter).sort({ name: 1 }).select('_id name').lean(),
     DiamondClarity.find(activeFilter).sort({ name: 1 }).select('_id name').lean(),
     Featured.find(activeFilter).sort({ order: 1, name: 1 }).select('_id name').lean(),
     Category.find(activeFilter).sort({ order: 1, name: 1 }).select('_id name slug').lean(),
-    GemstoneType.find(activeFilter).sort({ order: 1, name: 1 }).select('_id name slug colorCode colorCodeEnd swatchImage image').lean(),
+    GemstoneType.find(activeFilter).sort({ order: 1, name: 1 }).select('_id name slug swatchImage image birthstoneMonth').lean(),
     GemstoneShape.find(activeFilter).sort({ order: 1, name: 1 }).select('_id name code iconSvg image').lean(),
-    Birthstone.find(activeFilter).sort({ order: 1 }).select('_id month stoneName image order').lean(),
   ]);
 
   const caratWeights = [];
@@ -176,9 +174,7 @@ async function loadAllFilterOptions() {
     _id: String(item._id),
     name: item.name,
     value: item.slug || item.name,
-    colorCode: item.colorCode || '#9966CC',
-    colorCodeEnd: item.colorCodeEnd || item.colorCode || '#9966CC',
-    swatchImage: item.swatchImage?.url || null,
+    swatchImage: item.swatchImage?.url || item.image?.url || null,
   }));
 
   const formattedGemstoneShapes = gemstoneShapes.map((item) => ({
@@ -189,15 +185,7 @@ async function loadAllFilterOptions() {
     iconSvg: item.iconSvg || null,
   }));
 
-  const formattedBirthstones = (birthstones || []).map((item) => ({
-    _id: String(item._id),
-    name: item.month,
-    value: item.month,
-    month: item.month,
-    stoneName: item.stoneName || '',
-    imageUrl: item.image?.url || '',
-    order: item.order || 0,
-  }));
+  const formattedBirthstones = [];
 
   return {
     'jewellery-types': formattedCategories,
@@ -373,30 +361,6 @@ class FilterService {
   // ------------------------------- ensure default filters exist ----------------------------
   async ensureDefaultFilters() {
     try {
-      const existing = await Filter.findOne({
-        $or: [{ filterId: 'birthstones' }, { key: 'birthMonth' }],
-      });
-      if (!existing) {
-        const categories = await Category.find({ 'meta.deletedAt': null }).select('_id slug').lean();
-        const categoryConfigs = categories.map((cat, idx) => ({
-          categoryId: cat._id,
-          categorySlug: cat.slug || '',
-          enabled: true,
-          order: 11,
-          customTitle: '',
-        }));
-
-        await Filter.create({
-          filterId: 'birthstones',
-          title: 'Birthstone',
-          key: 'birthMonth',
-          type: 'checkbox',
-          order: 11,
-          status: 'active',
-          categoryConfigs,
-        });
-      }
-
       // Initialize default price ranges on price-range filter if not yet configured
       await Filter.updateOne(
         {

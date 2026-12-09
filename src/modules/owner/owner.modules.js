@@ -262,13 +262,6 @@ const SYSTEM_MODULES = [
     apiPrefixes: ['/coupons'],
   },
   {
-    id: 'birthstones',
-    title: 'Birthstones',
-    group: 'Jewelry Collections',
-    path: '/birthstones',
-    apiPrefixes: ['/birthstones'],
-  },
-  {
     id: 'before-after',
     title: 'Lookare Before/After',
     group: 'Jewelry Collections',

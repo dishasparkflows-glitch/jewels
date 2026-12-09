@@ -9,7 +9,6 @@ const MetalColor = require('../metalColor/metalColor.model');
 const MetalPurity = require('../metalPurity/metalPurity.model');
 const Size = require('../size/size.model');
 const VtoMaster = require('../vtoMaster/vtoMaster.model');
-const Birthstone = require('../birthstone/birthstone.model');
 const DiamondType = require('../diamondType/diamondType.model');
 const DiamondShape = require('../diamondShape/diamondShape.model');
 const DiamondColor = require('../diamondColor/diamondColor.model');
@@ -33,7 +32,6 @@ const REFERENCE_MODELS = [
   MetalPurity,
   Size,
   VtoMaster,
-  Birthstone,
   DiamondType,
   DiamondShape,
   DiamondColor,

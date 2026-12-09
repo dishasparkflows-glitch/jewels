@@ -2,6 +2,7 @@ const ornateService = require('./ornate.service');
 const ornateCron = require('./ornate.cron');
 const catchAsync = require('../../utils/catchAsync');
 const ApiResponse = require('../../utils/ApiResponse');
+const redisClient = require('../../utils/redisClient');
 
 class OrnateController {
   // ------------------------------- test ornate connection ----------------------------
@@ -64,6 +65,74 @@ class OrnateController {
     const result = await ornateService.syncOrnateMetalRateChanges(req.user?._id);
     if (!result.success) return res.status(500).json({ success: false, message: 'Ornate metal rate sync failed for one or more records', data: result });
     ApiResponse.success(res, result, `Updated metal rates for ${result.count || 0} products`);
+  });
+
+  // ------------------------------- apply markup from Ornate TodaysSalesValue ----------------------------
+  applyMarkupPrices = catchAsync(async (req, res) => {
+    const {
+      markupPercentage,
+      mrpMarkupPercentage,
+      overwriteExistingMrpMarkup = false,
+      productIds = [],
+      groupIds = [],
+      previewOnly = false,
+    } = req.body || {};
+
+    const parsedMarkup = Number(markupPercentage);
+    if (
+      markupPercentage === undefined ||
+      markupPercentage === null ||
+      markupPercentage === '' ||
+      !Number.isFinite(parsedMarkup) ||
+      parsedMarkup < 0 ||
+      parsedMarkup > 1000
+    ) {
+      return ApiResponse.error(
+        res,
+        'Please provide a valid markup percentage between 0 and 1000',
+        400
+      );
+    }
+
+    const hasExplicitMrpMarkup =
+      mrpMarkupPercentage !== undefined &&
+      mrpMarkupPercentage !== null &&
+      mrpMarkupPercentage !== '';
+    const parsedMrpMarkup = hasExplicitMrpMarkup ? Number(mrpMarkupPercentage) : undefined;
+    if (
+      hasExplicitMrpMarkup &&
+      (!Number.isFinite(parsedMrpMarkup) || parsedMrpMarkup < 0 || parsedMrpMarkup > 1000)
+    ) {
+      return ApiResponse.error(
+        res,
+        'Please provide a valid MRP markup percentage between 0 and 1000',
+        400
+      );
+    }
+
+    const result = await ornateService.applyOrnateMarkupPrices(
+      {
+        markupPercentage: parsedMarkup,
+        mrpMarkupPercentage: parsedMrpMarkup,
+        overwriteExistingMrpMarkup: Boolean(overwriteExistingMrpMarkup),
+        productIds: Array.isArray(productIds) ? productIds : [],
+        groupIds: Array.isArray(groupIds) ? groupIds : [],
+        previewOnly: Boolean(previewOnly),
+      },
+      req.user?._id
+    );
+
+    if (!previewOnly && result.updatedCount > 0) {
+      await redisClient.deleteByPattern('products:*').catch(() => {});
+    }
+
+    const msg = previewOnly
+      ? `Preview ready: ${result.matchedCount} matched Ornate product(s)`
+      : `Updated prices with ${parsedMarkup}% markup${
+          hasExplicitMrpMarkup ? ` & ${parsedMrpMarkup}% MRP markup` : ''
+        } for ${result.updatedCount} Ornate product(s)`;
+
+    ApiResponse.success(res, result, msg);
   });
 
   // ------------------------------- get ornate erp categories ----------------------------

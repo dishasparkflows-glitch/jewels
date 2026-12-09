@@ -20,6 +20,8 @@ function buildNavigation(categories, sections, items) {
     _id: category._id,
     name: category.name,
     slug: category.slug,
+    icon: { url: category.icon?.url || '' },
+    banner: { url: category.banner?.url || '' },
     order: Number(category.order) || 0,
     promoBanners: ordered(category.promoBanners || []).map((banner) => ({
       _id: banner._id,
@@ -231,7 +233,7 @@ class CategoryService {
   // ------------------------------- get storefront navigation ----------------------------
   async getNavigation() {
     const categories = await Category.find({ status: 'active', 'meta.deletedAt': null })
-      .select('_id name slug promoBanners status meta.deletedAt order')
+      .select('_id name slug icon.url banner.url promoBanners status meta.deletedAt order')
       .sort({ order: 1, name: 1, _id: 1 })
       .lean();
 

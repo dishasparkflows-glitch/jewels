@@ -2,7 +2,7 @@ const Setting = require('./setting.model');
 const topAnnouncementService = require('../topAnnouncement/topAnnouncement.service');
 
 const STOREFRONT_SETTING_FIELDS =
-  '-_id selectedFrontend seasonalEffect businessDetails.companyName businessDetails.emailAddress businessDetails.mobileNumber businessDetails.storeAddress businessDetails.playStoreUrl businessDetails.appStoreUrl businessDetails.manufacturer businessDetails.countryOfOrigin logoImage.url mobileLogoImage.url certificateImage.url loginModalImage.url trustBadges.title trustBadges.image.url trustBadges.order themeColors socialProof socialMedia topAnnouncement featureFlags featuredIn happyClients footerLinks footerConfig';
+  '-_id selectedFrontend seasonalEffect businessDetails.companyName businessDetails.emailAddress businessDetails.mobileNumber businessDetails.storeAddress businessDetails.playStoreUrl businessDetails.appStoreUrl businessDetails.googleReviewUrl businessDetails.trustpilotReviewUrl businessDetails.manufacturer businessDetails.countryOfOrigin logoImage.url mobileLogoImage.url certificateImage.url loginModalImage.url trustBadges.title trustBadges.image.url trustBadges.order themeColors socialProof socialMedia topAnnouncement featureFlags featuredIn happyClients footerLinks footerConfig';
 
 const DEFAULT_FOOTER_CONFIG = {
   brandTitle: 'Explore',
@@ -123,7 +123,6 @@ class SettingService {
         showPaymentBadges: setting.footerConfig?.showPaymentBadges !== false,
       },
       featureFlags: {
-        showBirthstones: setting.featureFlags?.showBirthstones === true,
         showCurrency: setting.featureFlags?.showCurrency !== false,
         showStoreLocator: setting.featureFlags?.showStoreLocator !== false,
         enableRegistrationOtp: setting.featureFlags?.enableRegistrationOtp !== false,
@@ -216,6 +215,8 @@ class SettingService {
         data.panCode !== undefined ||
         data.playStoreUrl !== undefined ||
         data.appStoreUrl !== undefined ||
+        data.googleReviewUrl !== undefined ||
+        data.trustpilotReviewUrl !== undefined ||
         data.manufacturer !== undefined ||
         data.countryOfOrigin !== undefined ||
         data.bankName !== undefined ||
@@ -232,6 +233,8 @@ class SettingService {
           ...(data.panCode !== undefined ? { panCode: data.panCode } : {}),
           ...(data.playStoreUrl !== undefined ? { playStoreUrl: data.playStoreUrl } : {}),
           ...(data.appStoreUrl !== undefined ? { appStoreUrl: data.appStoreUrl } : {}),
+          ...(data.googleReviewUrl !== undefined ? { googleReviewUrl: data.googleReviewUrl } : {}),
+          ...(data.trustpilotReviewUrl !== undefined ? { trustpilotReviewUrl: data.trustpilotReviewUrl } : {}),
           ...(data.manufacturer !== undefined ? { manufacturer: data.manufacturer } : {}),
           ...(data.countryOfOrigin !== undefined ? { countryOfOrigin: data.countryOfOrigin } : {}),
           ...(data.bankName !== undefined ? { bankName: data.bankName } : {}),

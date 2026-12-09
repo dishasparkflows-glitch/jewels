@@ -65,7 +65,7 @@ class GemstoneTypeService {
     const filter = { 'meta.deletedAt': null, status: 'active' };
     return await GemstoneType.find(filter)
       .sort({ order: 1, name: 1 })
-      .select('_id name slug colorCode colorCodeEnd swatchImage image birthstoneMonth status')
+      .select('_id name slug swatchImage image birthstoneMonth status')
       .lean();
   }
 

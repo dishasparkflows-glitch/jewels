@@ -27,7 +27,6 @@ const MODULE_CONFIG = {
   diamonds: { folder: 'diamonds', prefix: 'diamond' },
   reviews: { folder: 'reviews', prefix: 'review' },
   vto: { folder: 'vto', prefix: 'vto' },
-  birthstones: { folder: 'birthstones', prefix: 'birthstone' },
   'celebrate-gifts': { folder: 'celebrate-gifts', prefix: 'celebrate-gift' },
   featured: { folder: 'featured', prefix: 'featured' },
   settings: { folder: 'settings', prefix: 'setting' },

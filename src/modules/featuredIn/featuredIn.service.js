@@ -19,6 +19,7 @@ class FeaturedInService {
   async create(data) {
     const name = String(data?.name || '').trim();
     const logo = this.normalizeLogoPayload(data?.logo);
+    const linkUrl = String(data?.linkUrl ?? data?.link ?? '').trim();
 
     if (!name) {
       throw new ApiError(400, 'Publication / brand name is required');
@@ -38,6 +39,7 @@ class FeaturedInService {
     return await FeaturedIn.create({
       name,
       logo,
+      linkUrl,
       status: data?.status === 'inactive' ? 'inactive' : 'active',
     });
   }
@@ -85,7 +87,7 @@ class FeaturedInService {
       filter.status = query.status || 'active';
     }
     return await FeaturedIn.find(filter)
-      .select('name logo.url status')
+      .select('name logo.url linkUrl status')
       .sort({ 'meta.createdAt': 1, name: 1 })
       .lean();
   }
@@ -137,6 +139,10 @@ class FeaturedInService {
 
     if (data?.status === 'active' || data?.status === 'inactive') {
       updateFields.status = data.status;
+    }
+
+    if (data?.linkUrl !== undefined || data?.link !== undefined) {
+      updateFields.linkUrl = String(data?.linkUrl ?? data?.link ?? '').trim();
     }
 
     updateFields['meta.updatedAt'] = new Date();

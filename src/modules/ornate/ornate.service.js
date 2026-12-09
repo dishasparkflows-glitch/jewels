@@ -6,6 +6,7 @@ const { Writable } = require('stream');
 const path = require('path');
 const Product = require('../product/product.model');
 const Category = require('../category/category.model');
+const ProductGroup = require('../productGroup/productGroup.model');
 const cloudflareR2 = require('../../utils/cloudflareR2');
 const ornateUtils = require('./ornate.utils');
 const productGroupService = require('../productGroup/productGroup.service');
@@ -753,6 +754,237 @@ async function syncOrnateMetalRateChanges(userId = null) {
   return { success: errorCount === 0, count: updatedCount, errorCount, errors: errors.slice(0, 20) };
 }
 
+// ------------------------------- resolve ornate target product filter ----------------------------
+async function resolveOrnateTargetFilter({ productIds = [], groupIds = [] } = {}) {
+  const targetIdSet = new Set(
+    (Array.isArray(productIds) ? productIds : [])
+      .map((id) => String(id || '').trim())
+      .filter((id) => mongoose.isValidObjectId(id))
+  );
+
+  const validGroupIds = (Array.isArray(groupIds) ? groupIds : [])
+    .map((id) => String(id || '').trim())
+    .filter((id) => mongoose.isValidObjectId(id));
+
+  if (validGroupIds.length > 0) {
+    const selectedGroups = await ProductGroup.find({
+      _id: { $in: validGroupIds },
+      'meta.deletedAt': null,
+    })
+      .select('productIds')
+      .lean();
+
+    for (const grp of selectedGroups) {
+      for (const pid of grp.productIds || []) {
+        if (pid) targetIdSet.add(String(pid));
+      }
+    }
+  }
+
+  const hasExplicitSelection =
+    (Array.isArray(productIds) && productIds.length > 0) || validGroupIds.length > 0;
+
+  if (hasExplicitSelection && targetIdSet.size === 0) {
+    return { empty: true, dbFilter: null };
+  }
+
+  return {
+    empty: false,
+    dbFilter: {
+      isOrnate: true,
+      'meta.deletedAt': null,
+      ...(hasExplicitSelection
+        ? { _id: { $in: Array.from(targetIdSet).map((id) => new mongoose.Types.ObjectId(id)) } }
+        : {}),
+    },
+  };
+}
+
+// ------------------------------- apply markup to Ornate products using LabelNo & TodaysSalesValue ----------------------------
+async function applyOrnateMarkupPrices(
+  {
+    markupPercentage = 0,
+    mrpMarkupPercentage,
+    overwriteExistingMrpMarkup = false,
+    productIds = [],
+    groupIds = [],
+    previewOnly = false,
+  } = {},
+  userId = null
+) {
+  const actorId = await resolveAdminUserId(userId);
+  const pct = Number(markupPercentage);
+  const hasExplicitMrpPct =
+    mrpMarkupPercentage !== undefined &&
+    mrpMarkupPercentage !== null &&
+    mrpMarkupPercentage !== '' &&
+    Number.isFinite(Number(mrpMarkupPercentage));
+
+  // 1. Fetch live Ornate ERP label data
+  const data = await fetchOrnateLabelData('0');
+  const status = data?.Status?.[0]?.Status;
+  if (status !== 'Sucess') {
+    clearCachedOrnateToken();
+    throw new Error(`Ornate ERP returned failure: ${JSON.stringify(data?.Status || data)}`);
+  }
+
+  const labelDetails = Array.isArray(data?.LabelDetail) ? data.LabelDetail : [];
+
+  // Map Ornate records strictly by LabelNo (and retain TodaysSalesValue)
+  const erpByLabelNo = new Map();
+  for (const label of labelDetails) {
+    if (!label || label.IsBlankTable) continue;
+    const rawLabelNo = String(label.LabelNo || '').trim();
+    if (!rawLabelNo) continue;
+
+    const key = rawLabelNo.toLowerCase();
+    const todaysSalesValue = Number(label.TodaysSalesValue) || 0;
+    const existingEntry = erpByLabelNo.get(key);
+    if (!existingEntry || (existingEntry.todaysSalesValue <= 0 && todaysSalesValue > 0)) {
+      erpByLabelNo.set(key, {
+        labelNo: rawLabelNo,
+        todaysSalesValue,
+        erpMrp: Number(label.MRP) || 0,
+      });
+    }
+  }
+
+  // 2. Scope strictly to requested productIds / groupIds when provided,
+  //    otherwise only existing isOrnate products in DB (never upsert new rows)
+  const { empty, dbFilter } = await resolveOrnateTargetFilter({ productIds, groupIds });
+
+  if (empty || !dbFilter) {
+    return {
+      success: true,
+      previewOnly: Boolean(previewOnly),
+      markupPercentage: pct,
+      totalChecked: 0,
+      erpTotalLabels: erpByLabelNo.size,
+      matchedCount: 0,
+      updatedCount: 0,
+      unmatchedCount: 0,
+      skippedZeroSalesCount: 0,
+      items: [],
+    };
+  }
+
+  const dbProducts = await Product.find(dbFilter)
+    .select('_id basicInfo.title basicInfo.sku ornate.tagNo pricing')
+    .lean();
+
+  let matchedCount = 0;
+  let updatedCount = 0;
+  let unmatchedCount = 0;
+  let skippedZeroSalesCount = 0;
+  const bulkOps = [];
+  const updatedProductIds = [];
+  const previewItems = [];
+
+  for (const prod of dbProducts) {
+    const tagNo = String(prod.ornate?.tagNo || '').trim();
+    const sku = String(prod.basicInfo?.sku || '').trim();
+
+    const matchedErp =
+      (tagNo && erpByLabelNo.get(tagNo.toLowerCase())) ||
+      (sku && erpByLabelNo.get(sku.toLowerCase())) ||
+      null;
+
+    if (!matchedErp) {
+      unmatchedCount += 1;
+      continue;
+    }
+
+    const todaysSalesValue = matchedErp.todaysSalesValue;
+    if (!(todaysSalesValue > 0)) {
+      skippedZeroSalesCount += 1;
+      continue;
+    }
+
+    matchedCount += 1;
+    const markupAmount = Math.round((todaysSalesValue * pct) / 100);
+    const newSalePrice = todaysSalesValue + markupAmount;
+    const existingMrpPct = Number(prod.pricing?.mrpMarkupPercentage) || 0;
+    let mrpMarkupPct = existingMrpPct;
+    if (hasExplicitMrpPct) {
+      if (overwriteExistingMrpMarkup || existingMrpPct <= 0) {
+        mrpMarkupPct = Number(mrpMarkupPercentage);
+      }
+    }
+    const newMrp =
+      mrpMarkupPct > 0
+        ? Math.round(newSalePrice * (1 + mrpMarkupPct / 100))
+        : newSalePrice;
+
+    if (previewItems.length < 200) {
+      previewItems.push({
+        productId: prod._id,
+        title: prod.basicInfo?.title || 'Ornate Product',
+        labelNo: matchedErp.labelNo,
+        sku: sku || tagNo || matchedErp.labelNo,
+        previousSalePrice: Number(prod.pricing?.salePrice) || 0,
+        todaysSalesValue,
+        markupPercentage: pct,
+        mrpMarkupPercentage: mrpMarkupPct,
+        newSalePrice,
+        newMrp,
+      });
+    }
+
+    if (!previewOnly) {
+      bulkOps.push({
+        updateOne: {
+          filter: { _id: prod._id, isOrnate: true, 'meta.deletedAt': null },
+          update: {
+            $set: {
+              'pricing.ornatePrice': todaysSalesValue,
+              'pricing.costPrice': todaysSalesValue,
+              'pricing.markupPercentage': pct,
+              'pricing.mrpMarkupPercentage': mrpMarkupPct,
+              'pricing.calculatedPrice': newSalePrice,
+              'pricing.salePrice': newSalePrice,
+              'pricing.mrp': newMrp,
+              'meta.updatedAt': new Date(),
+              ...(actorId ? { 'meta.updatedBy': actorId } : {}),
+            },
+          },
+        },
+      });
+      updatedProductIds.push(prod._id);
+    }
+  }
+
+  if (!previewOnly && bulkOps.length > 0) {
+    const bulkResult = await Product.bulkWrite(bulkOps, { ordered: false });
+    updatedCount = bulkResult?.modifiedCount ?? bulkResult?.nModified ?? bulkOps.length;
+
+    // Recalculate group min/max/representative price once per affected group
+    const affectedGroups = await ProductGroup.find({
+      productIds: { $in: updatedProductIds },
+      status: 'active',
+      'meta.deletedAt': null,
+    })
+      .select('_id')
+      .lean();
+
+    for (const grp of affectedGroups) {
+      await productGroupService.recalculateGroupRepresentative(grp._id);
+    }
+  }
+
+  return {
+    success: true,
+    previewOnly: Boolean(previewOnly),
+    markupPercentage: pct,
+    totalChecked: dbProducts.length,
+    erpTotalLabels: erpByLabelNo.size,
+    matchedCount,
+    updatedCount,
+    unmatchedCount,
+    skippedZeroSalesCount,
+    items: previewItems,
+  };
+}
+
 // ------------------------------- run ornate full sync ----------------------------
 async function runOrnateFullSync(userId = null) {
   const results = {};
@@ -919,6 +1151,7 @@ module.exports = {
   getOrnateErpSoldLabels,
   syncSpecificSoldLabels,
   syncOrnateMetalRateChanges,
+  applyOrnateMarkupPrices,
   runOrnateFullSync,
   testOrnateConnection,
   pushOrderToOrnate,

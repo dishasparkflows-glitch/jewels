@@ -514,14 +514,6 @@ const transformers = {
     if (doc.status === undefined) doc.status = 'active';
   },
 
-  birthstones: (doc) => {
-    if (doc.image) {
-      const norm = normalizeMediaObject(doc.image);
-      doc.image = { url: norm.url, key: norm.key };
-    }
-    if (doc.order === undefined) doc.order = 0;
-  },
-
   diamond_clarities: (doc) => {
     doc.image = doc.image ? normalizeMediaObject(doc.image) : { url: '', key: '' };
   },

@@ -11,6 +11,11 @@ const featuredInSchema = new mongoose.Schema(
       url: { type: String, required: true, trim: true },
       key: { type: String, default: '', trim: true },
     },
+    linkUrl: {
+      type: String,
+      default: '',
+      trim: true,
+    },
     status: {
       type: String,
       enum: ['active', 'inactive'],

@@ -59,6 +59,16 @@ const settingSchema = new mongoose.Schema(
         trim: true,
         default: '',
       },
+      googleReviewUrl: {
+        type: String,
+        trim: true,
+        default: '',
+      },
+      trustpilotReviewUrl: {
+        type: String,
+        trim: true,
+        default: '',
+      },
       manufacturer: {
         type: String,
         trim: true,
@@ -245,10 +255,6 @@ const settingSchema = new mongoose.Schema(
     // Feature & Storefront Visibility Flags
     featureFlags: {
       _id: false,
-      showBirthstones: {
-        type: Boolean,
-        default: true,
-      },
       showCurrency: {
         type: Boolean,
         default: true,

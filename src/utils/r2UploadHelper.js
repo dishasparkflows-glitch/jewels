@@ -32,6 +32,7 @@ const MODULE_CONFIG = {
   featured: { folder: 'featured', prefix: 'featured' },
   settings: { folder: 'settings', prefix: 'setting' },
   'brand-logos': { folder: 'brand-logos', prefix: 'brand-logo' },
+  'happy-clients': { folder: 'happy-clients', prefix: 'happy-client' },
   'trust-badges': { folder: 'settings/trust-badges', prefix: 'trust-badge' },
   certificates: { folder: 'certificates', prefix: 'certificate' },
   'home-sections': { folder: 'home-sections', prefix: 'home-section' },

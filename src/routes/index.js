@@ -67,6 +67,7 @@ const frontendRoutes = require('../modules/frontend/frontend.routes');
 const newsletterRoutes = require('../modules/newsletter/newsletter.routes');
 const seasonalEffectRoutes = require('../modules/seasonalEffect/seasonalEffect.routes');
 const featuredInRoutes = require('../modules/featuredIn/featuredIn.routes');
+const happyClientRoutes = require('../modules/happyClient/happyClient.routes');
 const moduleAccessMiddleware = require('../middleware/moduleAccess.middleware');
 
 // Enforce owner-level module access restrictions when active
@@ -140,5 +141,6 @@ router.use('/frontends', frontendRoutes);
 router.use('/newsletter', newsletterRoutes);
 router.use('/seasonal-effects', seasonalEffectRoutes);
 router.use('/featured-in', featuredInRoutes);
+router.use('/happy-clients', happyClientRoutes);
 
 module.exports = router;

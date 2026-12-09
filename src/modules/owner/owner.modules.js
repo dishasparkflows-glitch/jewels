@@ -318,6 +318,13 @@ const SYSTEM_MODULES = [
     apiPrefixes: ['/instagram-posts'],
   },
   {
+    id: 'happy-clients',
+    title: 'Happy Clients',
+    group: 'Content & Social',
+    path: '/happy-clients',
+    apiPrefixes: ['/happy-clients', '/settings', '/upload'],
+  },
+  {
     id: 'newsletter',
     title: 'Newsletter Subscribers',
     group: 'Content & Social',

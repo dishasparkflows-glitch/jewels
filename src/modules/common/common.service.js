@@ -5,6 +5,7 @@ const instagramPostService = require('../instagramPost/instagramPost.service');
 const reviewService = require('../review/review.service');
 const currencyService = require('../currency/currency.service');
 const featuredInService = require('../featuredIn/featuredIn.service');
+const happyClientService = require('../happyClient/happyClient.service');
 const Setting = require('../setting/setting.model');
 const ApiError = require('../../utils/ApiError');
 
@@ -102,6 +103,12 @@ const ORDER_MODEL_REGISTRY = [
     loadModel: () => require('../currency/currency.model'),
     orderField: 'sortOrder',
   },
+  {
+    key: 'happyclients',
+    aliases: ['happyclient', 'happyclients', 'happy-client', 'happy-clients'],
+    loadModel: () => require('../happyClient/happyClient.model'),
+    orderField: 'order',
+  },
 ];
 
 function resolveOrderRegistryEntry(rawTable) {
@@ -176,7 +183,7 @@ class CommonService {
    * Runs queries in parallel.
    */
   async getBootstrapData(req = null) {
-    const [settingsRes, categoriesRes, configRes, instaRes, reviewRes, currencyRes, defaultCurrencyRes, featuredInRes] = await Promise.allSettled([
+    const [settingsRes, categoriesRes, configRes, instaRes, reviewRes, currencyRes, defaultCurrencyRes, featuredInRes, happyClientsRes] = await Promise.allSettled([
       settingService.getLookup(),
       categoryService.getNavigation(),
       themeService.getPublicConfig(),
@@ -185,6 +192,7 @@ class CommonService {
       currencyService.getLookup(),
       currencyService.resolveDefaultCurrency(req),
       featuredInService.getLookup(),
+      happyClientService.getLookup(),
     ]);
 
     const settings = settingsRes.status === 'fulfilled' && settingsRes.value ? settingsRes.value : {};
@@ -203,6 +211,9 @@ class CommonService {
     const featuredIn = featuredInRes.status === 'fulfilled' && Array.isArray(featuredInRes.value)
       ? featuredInRes.value
       : [];
+    const happyClients = happyClientsRes.status === 'fulfilled' && Array.isArray(happyClientsRes.value)
+      ? happyClientsRes.value
+      : [];
 
     const revisionDoc = await this.getRevision();
     const masterRevision = Math.max(revisionDoc.revision || 0, websiteConfig?.revision || 0);
@@ -217,6 +228,7 @@ class CommonService {
       currencies,
       defaultCurrency,
       featuredIn,
+      happyClients,
     };
   }
 

@@ -276,6 +276,15 @@ const settingSchema = new mongoose.Schema(
       },
     },
 
+    // Happy Clients Photo Gallery Visibility Settings
+    happyClients: {
+      _id: false,
+      showOnStorefront: {
+        type: Boolean,
+        default: true,
+      },
+    },
+
     // Dynamic Footer Links Configuration
     footerLinks: {
       _id: false,

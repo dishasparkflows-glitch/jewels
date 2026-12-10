@@ -43,6 +43,59 @@ const assertUploadModuleAllowed = (user, moduleName, contentType) => {
   }
 };
 
+const EXTENSION_MIME_MAP = {
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+  gif: 'image/gif',
+  svg: 'image/svg+xml',
+  avif: 'image/avif',
+  bmp: 'image/bmp',
+  ico: 'image/x-icon',
+  mp4: 'video/mp4',
+  m4v: 'video/mp4',
+  webm: 'video/webm',
+  mov: 'video/quicktime',
+  avi: 'video/x-msvideo',
+  mkv: 'video/x-matroska',
+  ogv: 'video/ogg',
+  mp3: 'audio/mpeg',
+  wav: 'audio/wav',
+  ogg: 'audio/ogg',
+  m4a: 'audio/mp4',
+  pdf: 'application/pdf',
+  json: 'application/json',
+  txt: 'text/plain',
+  csv: 'text/csv',
+  xml: 'application/xml',
+  zip: 'application/zip',
+  rar: 'application/x-rar-compressed',
+  '7z': 'application/x-7z-compressed',
+  doc: 'application/msword',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xls: 'application/vnd.ms-excel',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  ppt: 'application/vnd.ms-powerpoint',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  glb: 'model/gltf-binary',
+  gltf: 'model/gltf+json',
+  usdz: 'model/vnd.usdz+zip',
+  woff: 'font/woff',
+  woff2: 'font/woff2',
+  ttf: 'font/ttf',
+  otf: 'font/otf',
+};
+
+const inferContentType = (file) => {
+  const type = file.contentType || file.type;
+  if (type && typeof type === 'string' && type.trim()) return type.trim().toLowerCase();
+  const name = String(file.name || file.filename || '');
+  const extMatch = name.match(/\.([a-z0-9]+)$/i);
+  const ext = extMatch ? extMatch[1].toLowerCase() : '';
+  return EXTENSION_MIME_MAP[ext] || 'application/octet-stream';
+};
+
 // ------------------------------- get presigned url ----------------------------
 const getPresignedUrl = catchAsync(async (req, res) => {
   const isDirectArray = Array.isArray(req.body);
@@ -64,20 +117,6 @@ const getPresignedUrl = catchAsync(async (req, res) => {
       throw new ApiError(400, `Cannot generate more than ${MAX_PRESIGNED_BATCH} presigned URLs per request`);
     }
 
-    const inferContentType = (file) => {
-      const type = file.contentType || file.type;
-      if (type && typeof type === 'string' && type.trim()) return type.trim().toLowerCase();
-      const name = file.name || file.filename || '';
-      if (/\.png$/i.test(name)) return 'image/png';
-      if (/\.webp$/i.test(name)) return 'image/webp';
-      if (/\.mp4$/i.test(name)) return 'video/mp4';
-      if (/\.webm$/i.test(name)) return 'video/webm';
-      if (/\.(mov|m4v)$/i.test(name)) return 'video/quicktime';
-      if (/\.gif$/i.test(name)) return 'image/gif';
-      if (/\.avif$/i.test(name)) return 'image/avif';
-      return 'image/jpeg';
-    };
-
     const preparedFiles = rawFiles.map((file) => {
       const itemModule = file.module || file.folder || targetModule;
       const itemContentType = inferContentType(file);
@@ -88,6 +127,7 @@ const getPresignedUrl = catchAsync(async (req, res) => {
         itemProductId: file.productId || body.productId,
         itemSubfolder: file.subfolder || body.subfolder,
         itemContentType,
+        itemFilename: file.name || file.filename || '',
       };
     });
 
@@ -95,6 +135,7 @@ const getPresignedUrl = catchAsync(async (req, res) => {
       const presigned = await cloudflareR2.getPresignedPutUrl({
         module: item.itemModule,
         contentType: item.itemContentType,
+        filename: item.itemFilename,
         productId: item.itemProductId,
         subfolder: item.itemSubfolder,
         expiresIn,
@@ -115,11 +156,14 @@ const getPresignedUrl = catchAsync(async (req, res) => {
     );
   }
 
-  assertUploadModuleAllowed(req.user, targetModule, body.contentType);
+  const singleFilename = body.filename || body.name || '';
+  const singleContentType = inferContentType({ contentType: body.contentType, name: singleFilename });
+  assertUploadModuleAllowed(req.user, targetModule, singleContentType);
 
   const result = await cloudflareR2.getPresignedPutUrl({
     module: targetModule,
-    contentType: body.contentType,
+    contentType: singleContentType,
+    filename: singleFilename,
     productId: body.productId,
     subfolder: body.subfolder,
     expiresIn,

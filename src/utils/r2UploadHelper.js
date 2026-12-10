@@ -1,7 +1,7 @@
 const crypto = require('crypto');
 const ApiError = require('./ApiError');
 
-// Predefined allowlist of supported MIME types mapped to safe extensions
+// Predefined map of common MIME types to safe extensions
 const MIME_EXTENSION_MAP = {
   'image/jpeg': 'jpg',
   'image/jpg': 'jpg',
@@ -10,13 +10,54 @@ const MIME_EXTENSION_MAP = {
   'image/gif': 'gif',
   'image/svg+xml': 'svg',
   'image/avif': 'avif',
+  'image/bmp': 'bmp',
+  'image/x-icon': 'ico',
+  'image/vnd.microsoft.icon': 'ico',
+  'image/tiff': 'tiff',
   'video/mp4': 'mp4',
+  'video/x-m4v': 'm4v',
   'video/webm': 'webm',
   'video/webm;codecs=vp9': 'webm',
   'video/webm;codecs=vp8': 'webm',
   'video/quicktime': 'mov',
+  'video/x-msvideo': 'avi',
+  'video/x-matroska': 'mkv',
+  'video/ogg': 'ogv',
+  'audio/mpeg': 'mp3',
+  'audio/wav': 'wav',
+  'audio/ogg': 'ogg',
+  'audio/mp4': 'm4a',
   'application/pdf': 'pdf',
+  'application/json': 'json',
+  'text/plain': 'txt',
+  'text/csv': 'csv',
+  'application/xml': 'xml',
+  'text/xml': 'xml',
+  'font/woff': 'woff',
+  'font/woff2': 'woff2',
+  'font/ttf': 'ttf',
+  'font/otf': 'otf',
 };
+
+function resolveSafeExtension(baseMimeType, normalizedContentType, filename) {
+  const mapped = MIME_EXTENSION_MAP[baseMimeType] || MIME_EXTENSION_MAP[normalizedContentType];
+  if (mapped) return mapped;
+
+  if (typeof filename === 'string' && filename.includes('.')) {
+    const extMatch = filename.trim().match(/\.([a-z0-9]{1,10})(?:[?#].*)?$/i);
+    if (extMatch) return extMatch[1].toLowerCase();
+  }
+
+  const slashIdx = baseMimeType.indexOf('/');
+  if (slashIdx !== -1) {
+    const subtype = baseMimeType.slice(slashIdx + 1).split('+')[0].replace(/[^a-z0-9]/gi, '').toLowerCase();
+    if (subtype && subtype !== 'octetstream' && subtype.length <= 10) {
+      return subtype;
+    }
+  }
+
+  return 'bin';
+}
 
 // Logical module names mapped to canonical R2 folders and filename prefixes
 const MODULE_CONFIG = {
@@ -49,7 +90,7 @@ const MODULE_CONFIG = {
 const CANONICAL_MODULES = Object.keys(MODULE_CONFIG);
 
 // ------------------------------- generate r2 object key ----------------------------
-function generateR2ObjectKey({ module: rawModule, contentType, productId, subfolder }) {
+function generateR2ObjectKey({ module: rawModule, contentType, filename: originalFilename, productId, subfolder }) {
   if (!rawModule || typeof rawModule !== 'string' || !rawModule.trim()) {
     throw new ApiError(400, 'Module is required. Examples: "users", "categories", "products"');
   }
@@ -79,20 +120,12 @@ function generateR2ObjectKey({ module: rawModule, contentType, productId, subfol
     );
   }
 
-  if (!contentType || typeof contentType !== 'string' || !contentType.trim()) {
-    throw new ApiError(400, 'Content-Type is required. Examples: "image/jpeg", "image/png", "image/webp"');
-  }
-
-  const normalizedContentType = contentType.trim().toLowerCase();
-  const baseMimeType = normalizedContentType.split(';')[0].trim();
-  const extension = MIME_EXTENSION_MAP[baseMimeType] || MIME_EXTENSION_MAP[normalizedContentType];
-  if (!extension) {
-    const allowedTypes = Object.keys(MIME_EXTENSION_MAP).join(', ');
-    throw new ApiError(
-      400,
-      `Unsupported contentType "${contentType}". Allowed types: ${allowedTypes}`
-    );
-  }
+  const normalizedContentType =
+    typeof contentType === 'string' && contentType.trim()
+      ? contentType.trim().toLowerCase()
+      : 'application/octet-stream';
+  const baseMimeType = normalizedContentType.split(';')[0].trim() || 'application/octet-stream';
+  const extension = resolveSafeExtension(baseMimeType, normalizedContentType, originalFilename);
 
   const timestamp = Date.now();
   const shortId = crypto.randomBytes(2).toString('hex');

@@ -35,8 +35,8 @@ class CouponController {
 
   // ------------------------------- validate coupon ----------------------------
   validateCoupon = catchAsync(async (req, res) => {
-    const { code, cartAmount } = req.body;
-    const result = await couponService.validateCoupon(code, cartAmount);
+    const { code, cartAmount, items } = req.body;
+    const result = await couponService.validateCoupon(code, cartAmount, items);
     ApiResponse.success(res, result, 'Coupon validated successfully');
   });
 

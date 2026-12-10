@@ -8,6 +8,15 @@ const couponSchema = new mongoose.Schema(
       default: null,
       index: true,
     },
+    menuItemIds: {
+      type: [
+        {
+          type: mongoose.Schema.Types.ObjectId,
+          ref: 'MenuItem',
+        },
+      ],
+      default: [],
+    },
     // 1. Coupon Details
     coupon: {
       code: {

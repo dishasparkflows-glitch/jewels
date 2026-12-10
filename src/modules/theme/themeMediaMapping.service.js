@@ -241,6 +241,8 @@ class ThemeMediaMappingService {
                 _id: tile._id,
                 bannerId: rec._id,
                 order: tile.order ?? idx + 1,
+                title: tile.title || '',
+                keywords: tile.keywords || '',
                 originalUrl: tile.url,
                 key: tile.key,
                 categoryId: tile.categoryId?._id || tile.categoryId,

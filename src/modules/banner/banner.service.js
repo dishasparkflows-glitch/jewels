@@ -208,7 +208,7 @@ class BannerService {
 
     const items = await Banner.find(filter)
       .select(
-        '_id content.title type display.platform display.order display.categoryId image.url image.mediaType mobileImage.url mobileImage.mediaType collectionLayout collectionLayoutConfig collectionImages._id collectionImages.categoryId collectionImages.title collectionImages.url collectionImages.order status'
+        '_id content.title type display.platform display.order display.categoryId image.url image.mediaType mobileImage.url mobileImage.mediaType collectionLayout collectionLayoutConfig collectionImages._id collectionImages.categoryId collectionImages.title collectionImages.keywords collectionImages.url collectionImages.order status'
       )
       .populate('display.categoryId', 'name slug')
       .populate('collectionImages.categoryId', 'name slug')

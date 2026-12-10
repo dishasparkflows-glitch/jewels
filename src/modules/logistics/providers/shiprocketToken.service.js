@@ -1,4 +1,4 @@
-﻿const axios = require('axios');
+const axios = require('axios');
 const crypto = require('crypto');
 const IntegrationToken = require('../../whatsapp/integrationToken.model');
 const { encryptToken, decryptToken } = require('../../../utils/encryption');

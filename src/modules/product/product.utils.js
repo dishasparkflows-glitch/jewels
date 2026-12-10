@@ -71,7 +71,7 @@ const withColorStatuses = (product) => {
       return {
         ...ci,
         images: sanitizedImages,
-        status: item.status ?? 'active',
+        status: ci.status ?? 'active',
         metalColorId: resolved.name
           ? {
               _id: resolved.id || undefined,
@@ -399,7 +399,9 @@ const formatAdminListProduct = (p) => {
     categoryNames: (Array.isArray(p.categoryIds) ? p.categoryIds : [])
       .map((c) => (typeof c === 'object' && c !== null ? c.name : ''))
       .filter(Boolean),
-    createdAt: p.meta?.createdAt || null,
+    meta: {
+      createdAt: p.meta?.createdAt || null,
+    },
     ...(p.ornate?.tagNo
       ? {
           ornate: {

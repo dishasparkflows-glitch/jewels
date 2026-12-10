@@ -455,6 +455,8 @@ const transformers = {
           return {
             _id: toObjectId(img._id) || new mongoose.Types.ObjectId(),
             ...(tileCatId ? { categoryId: tileCatId } : {}),
+            title: String(img.title || '').trim(),
+            keywords: String(img.keywords || '').trim(),
             url: normTile.url,
             key: normTile.key,
             order: img.order !== undefined && img.order !== null ? Number(img.order) : idx + 1,
@@ -462,7 +464,6 @@ const transformers = {
         });
     }
     delete doc.category;
-    delete doc.type;
     delete doc.position;
     delete doc.mediaType;
   },

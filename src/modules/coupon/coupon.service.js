@@ -1,12 +1,51 @@
+const mongoose = require('mongoose');
 const Coupon = require('./coupon.model');
 const { escapeRegex } = require('../../utils/string');
 const ApiError = require('../../utils/ApiError');
 const { assertNotReferenced } = require('../../utils/referenceCheck');
 const { getPagination, getPaginationMeta } = require('../../utils/pagination');
 
+function normalizeCouponScopeFields(data) {
+  if (!data || typeof data !== 'object') return;
+  if (Object.prototype.hasOwnProperty.call(data, 'categoryId')) {
+    data.categoryId =
+      data.categoryId && mongoose.isValidObjectId(data.categoryId)
+        ? new mongoose.Types.ObjectId(String(data.categoryId))
+        : null;
+  }
+  if (Object.prototype.hasOwnProperty.call(data, 'menuItemIds')) {
+    const rawList = Array.isArray(data.menuItemIds) ? data.menuItemIds : [];
+    const seen = new Set();
+    const normalized = [];
+    for (const entry of rawList) {
+      const rawId = typeof entry === 'object' && entry !== null ? entry._id : entry;
+      if (!rawId || !mongoose.isValidObjectId(rawId)) continue;
+      const idStr = String(rawId);
+      if (seen.has(idStr)) continue;
+      seen.add(idStr);
+      normalized.push(new mongoose.Types.ObjectId(idStr));
+    }
+    data.menuItemIds = normalized;
+  }
+}
+
+function extractCartItemProductId(item) {
+  if (!item || typeof item !== 'object') return '';
+  const raw =
+    item.refId?._id ||
+    item.refId ||
+    item.productId?._id ||
+    item.productId ||
+    item._id ||
+    item.id ||
+    '';
+  return mongoose.isValidObjectId(raw) ? String(raw) : '';
+}
+
 class CouponService {
   // ------------------------------- create coupon ----------------------------
   async create(data) {
+    normalizeCouponScopeFields(data);
     if (data.coupon?.code) {
       data.coupon.code = data.coupon.code.trim().toUpperCase();
       const existing = await Coupon.findOne({
@@ -97,13 +136,14 @@ class CouponService {
     }
 
     const items = await Coupon.find(filter)
-      .select('_id categoryId coupon.code coupon.description discount.type discount.value discount.minimumOrderAmount')
+      .select('_id categoryId menuItemIds coupon.code coupon.description discount.type discount.value discount.minimumOrderAmount')
       .sort({ 'discount.value': -1, 'coupon.code': 1 })
       .lean();
 
     return items.map((item) => ({
       _id: item._id,
       categoryId: item.categoryId || null,
+      menuItemIds: Array.isArray(item.menuItemIds) ? item.menuItemIds : [],
       coupon: {
         code: item.coupon?.code || '',
         description: item.coupon?.description || '',
@@ -117,7 +157,7 @@ class CouponService {
   }
 
   // ------------------------------- validate coupon ----------------------------
-  async validateCoupon(code, cartAmount = 0) {
+  async validateCoupon(code, cartAmount = 0, items = null) {
     if (!code) {
       throw new ApiError(400, 'Coupon code is required');
     }
@@ -149,12 +189,69 @@ class CouponService {
       throw new ApiError(400, 'This coupon has reached its maximum usage limit');
     }
 
-    const amount = Number(cartAmount) || 0;
+    const totalAmount = Number(cartAmount) || 0;
+    const targetCategoryId = coupon.categoryId ? String(coupon.categoryId) : '';
+    const targetMenuItemIds = Array.isArray(coupon.menuItemIds)
+      ? coupon.menuItemIds.map((id) => String(id)).filter(Boolean)
+      : [];
+    const hasScopeRestriction = Boolean(targetCategoryId || targetMenuItemIds.length > 0);
+
+    let eligibleAmount = totalAmount;
+    if (hasScopeRestriction) {
+      const cartItems = Array.isArray(items) ? items : [];
+      if (cartItems.length === 0) {
+        throw new ApiError(400, 'This coupon is restricted to specific categories or menu items');
+      }
+
+      const itemProductIds = [...new Set(cartItems.map(extractCartItemProductId).filter(Boolean))];
+      const Product = mongoose.model('Product');
+      const products = itemProductIds.length
+        ? await Product.find({ _id: { $in: itemProductIds } })
+            .select('_id categoryIds menuItemIds')
+            .lean()
+        : [];
+      const productMap = new Map(products.map((p) => [String(p._id), p]));
+      const menuSet = new Set(targetMenuItemIds);
+
+      const matchedItems = cartItems.filter((item) => {
+        const pid = extractCartItemProductId(item);
+        const prod = productMap.get(pid);
+        if (!prod) return false;
+        const prodCategoryIds = Array.isArray(prod.categoryIds)
+          ? prod.categoryIds.map((id) => String(id))
+          : [];
+        const prodMenuItemIds = Array.isArray(prod.menuItemIds)
+          ? prod.menuItemIds.map((id) => String(id))
+          : [];
+        const categoryMatches = !targetCategoryId || prodCategoryIds.includes(targetCategoryId);
+        const menuItemMatches =
+          menuSet.size === 0 || prodMenuItemIds.some((id) => menuSet.has(id));
+        return categoryMatches && menuItemMatches;
+      });
+
+      if (matchedItems.length === 0) {
+        throw new ApiError(400, 'This coupon does not apply to the items in your bag');
+      }
+
+      const computedEligible = matchedItems.reduce((sum, item) => {
+        const qty = Math.max(1, Number(item.quantity) || 1);
+        const lineTotal =
+          item.totalItemPrice !== undefined && item.totalItemPrice !== null
+            ? Number(item.totalItemPrice) || 0
+            : (Number(item.price) || 0) * qty;
+        return sum + lineTotal;
+      }, 0);
+      eligibleAmount = totalAmount > 0 ? Math.min(totalAmount, computedEligible) : computedEligible;
+    }
+
+    const baseAmount = hasScopeRestriction ? eligibleAmount : totalAmount;
     const minOrder = coupon.discount?.minimumOrderAmount || 0;
-    if (amount < minOrder) {
+    if (baseAmount < minOrder) {
       throw new ApiError(
         400,
-        `Minimum order amount of ₹${minOrder} required for this coupon`
+        hasScopeRestriction
+          ? `Minimum order amount of ₹${minOrder} on eligible items required for this coupon`
+          : `Minimum order amount of ₹${minOrder} required for this coupon`
       );
     }
 
@@ -162,19 +259,20 @@ class CouponService {
     const discountType = coupon.discount?.type || 'Percentage';
     const discountValue = coupon.discount?.value || 0;
     if (discountType === 'Percentage') {
-      discountAmount = (amount * discountValue) / 100;
+      discountAmount = (baseAmount * discountValue) / 100;
     } else {
-      discountAmount = Math.min(discountValue, amount);
+      discountAmount = Math.min(discountValue, baseAmount);
     }
 
     discountAmount = Math.round(discountAmount * 100) / 100;
-    const finalAmount = Math.max(0, amount - discountAmount);
+    const finalAmount = Math.max(0, totalAmount - discountAmount);
 
     return {
       isValid: true,
       couponId: coupon._id,
       coupon: coupon.coupon,
       discount: coupon.discount,
+      eligibleAmount: baseAmount,
       discountAmount,
       finalAmount,
     };
@@ -200,6 +298,7 @@ class CouponService {
 
   // ------------------------------- update coupon ----------------------------
   async update(id, data) {
+    normalizeCouponScopeFields(data);
     if (data.coupon?.code) {
       data.coupon.code = data.coupon.code.trim().toUpperCase();
       const existing = await Coupon.findOne({

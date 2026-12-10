@@ -221,6 +221,7 @@ const settingSchema = new mongoose.Schema(
       showReviews: { type: Boolean, default: true },
       defaultReviewCount: { type: Number, default: 13 },
       defaultRating: { type: Number, default: 5, min: 1, max: 5 },
+      trustedClientsCount: { type: String, trim: true, default: '' },
     },
 
     // Social Media Links

@@ -74,7 +74,7 @@ class OrderService {
 
     if (couponCode) {
       try {
-        const couponValidation = await couponService.validateCoupon(couponCode, subtotal);
+        const couponValidation = await couponService.validateCoupon(couponCode, subtotal, formattedItems);
         if (couponValidation?.isValid) {
           discount = Number(couponValidation.discountAmount) || 0;
           const discType = couponValidation.discount?.type || 'Percentage';

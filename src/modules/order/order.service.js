@@ -6,6 +6,7 @@ const couponService = require('../coupon/coupon.service');
 const codSequenceService = require('../codSequence/codSequence.service');
 const paymentService = require('../payment/payment.service');
 const whatsappService = require('../whatsapp/whatsapp.service');
+const productGroupService = require('../productGroup/productGroup.service');
 const { sendEmail } = require('../../utils/emailService');
 const { generateInvoicePDF } = require('../../utils/invoiceGenerator');
 const { getInvoiceEmailHtml } = require('../../template');
@@ -508,6 +509,7 @@ class OrderService {
       throw new ApiError(404, 'Order not found');
     }
 
+    const previousStatus = String(order.orderStatus || '').toLowerCase();
     order.orderStatus = orderStatus;
     if (!order.orderTimeline) {
       order.orderTimeline = {
@@ -542,6 +544,20 @@ class OrderService {
     }
 
     await order.save();
+
+    // When an order is accepted, mark any ornate items Out of Stock and promote next highest-price primary in their groups
+    if (
+      ['processing', 'accepted'].includes(normalizedStatus) &&
+      !['processing', 'accepted', 'shipped', 'out_for_delivery', 'delivered'].includes(previousStatus)
+    ) {
+      const itemProductIds = (order.items || [])
+        .map((it) => it?.refId?._id || it?.refId)
+        .filter(Boolean);
+      if (itemProductIds.length > 0) {
+        await productGroupService.markOrnateProductsSoldAndRefreshGroups(itemProductIds, adminId);
+      }
+    }
+
     return order;
   }
 
@@ -576,6 +592,20 @@ class OrderService {
     order.orderTimeline.cancelled.by = user?._id || user?.id || null;
 
     await order.save();
+
+    // When an order is accepted, mark any ornate items Out of Stock and promote next highest-price primary in their groups
+    if (
+      ['processing', 'accepted'].includes(normalizedStatus) &&
+      !['processing', 'accepted', 'shipped', 'out_for_delivery', 'delivered'].includes(previousStatus)
+    ) {
+      const itemProductIds = (order.items || [])
+        .map((it) => it?.refId?._id || it?.refId)
+        .filter(Boolean);
+      if (itemProductIds.length > 0) {
+        await productGroupService.markOrnateProductsSoldAndRefreshGroups(itemProductIds, adminId);
+      }
+    }
+
     return order;
   }
 

@@ -182,6 +182,7 @@ async function loadAllFilterOptions() {
     name: item.name,
     value: item.code || item.name.toLowerCase(),
     code: item.code,
+    imageUrl: item.image?.url || null,
     iconSvg: item.iconSvg || null,
   }));
 

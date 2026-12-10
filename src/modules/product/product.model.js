@@ -58,7 +58,6 @@ const ornateSchema = new mongoose.Schema({
   labourAmt: { type: Number },
   diamondAmt: { type: Number },
   stockQty: { type: Number },
-  isSold: { type: Boolean, default: false },
 }, { _id: false });
 
 const variantSchema = new mongoose.Schema({
@@ -151,7 +150,7 @@ const productSchema = new mongoose.Schema(
       }],
       default: undefined,
     },
-    promoBanner: {
+    promoBannerIds: {
       type: [{
         type: mongoose.Schema.Types.ObjectId,
       }],

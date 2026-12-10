@@ -794,10 +794,10 @@ async function buildDynamicCatalogFilters(queryParams = {}) {
     if (statuses.length) {
       const orBranches = [{ stockStatus: { $in: statuses } }];
       if (statuses.includes('In Stock')) {
-        orBranches.push({ 'ornate.isSold': false, 'ornate.stockQty': { $gt: 0 } });
+        orBranches.push({ stockStatus: { $nin: ['Out of Stock', 'Sold'] }, 'ornate.stockQty': { $gt: 0 } });
       }
       if (statuses.includes('Out of Stock')) {
-        orBranches.push({ $or: [{ 'ornate.isSold': true }, { 'ornate.stockQty': { $lte: 0 } }] });
+        orBranches.push({ 'ornate.stockQty': { $lte: 0 } });
       }
       andConditions.push({ $or: orBranches });
     }

@@ -14,6 +14,7 @@ const ALLOWED_SYNC_FIELDS = {
   visibility: { path: 'visibility', label: 'Visibility' },
   productSpecifications: { path: 'productSpecifications', label: 'Product Specifications' },
   descriptionSections: { path: 'descriptionSections', label: 'Description Sections' },
+  demoMetrics: { path: 'demoMetrics', label: 'Social Proof & Urgency' },
   // Compatibility aliases
   title: { path: 'basicInfo.title', label: 'Title' },
   salePrice: { path: 'pricing.salePrice', label: 'Sale Price' },
@@ -31,8 +32,6 @@ const PROTECTED_FIELDS = [
   'metalWeight',
   'ornate.stockQty',
   'stockQty',
-  'ornate.isSold',
-  'isSold',
   '_id',
   'id',
 ];
@@ -150,7 +149,7 @@ class ProductGroupService {
       slug: finalSlug,
       productIds: [product._id],
       primaryProductId: product._id,
-      status: 'active',
+      status: 'inactive',
       meta: {
         createdAt: new Date(),
         updatedAt: new Date(),
@@ -164,7 +163,10 @@ class ProductGroupService {
   isProductEligible(product) {
     if (!product) return false;
     if (product.meta?.deletedAt) return false;
-    const isSold = product.ornate?.isSold || product.stockStatus === 'Sold' || product.status === 'sold';
+    const isSold =
+      product.stockStatus === 'Sold' ||
+      product.stockStatus === 'Out of Stock' ||
+      product.status === 'sold';
     if (isSold) return false;
     const isApproved = product.status === 'approved' || product.status === 'active';
     if (!isApproved) return false;
@@ -174,8 +176,12 @@ class ProductGroupService {
 
   isProductInStock(product) {
     if (!product) return false;
-    if (product.ornate?.isSold) return false;
-    if (product.stockStatus === 'Sold' || product.stockStatus === 'Out of Stock' || product.status === 'sold') {
+    if (
+      product.stockStatus === 'Sold' ||
+      product.stockStatus === 'Out of Stock' ||
+      product.status === 'sold' ||
+      (product.isOrnate && product.ornate?.stockQty === 0)
+    ) {
       return false;
     }
     return true;
@@ -189,13 +195,19 @@ class ProductGroupService {
     const list = Array.isArray(memberProducts) ? memberProducts : [];
     const nonDeleted = list.filter((p) => p && !p.meta?.deletedAt);
     const eligibleProducts = nonDeleted.filter((p) => this.isProductEligible(p));
+    const hasInStockMembers = nonDeleted.some((p) => this.isProductInStock(p));
 
-    // 1. Primary product check: if manual primary is set, respect it as long as it exists in the group
+    // 1. Primary product check: respect manual primary only while it remains in stock
+    //    (unless every member is out of stock) and eligible when approved members exist.
     if (group?.primaryProductId) {
       const primaryProduct = nonDeleted.find(
         (p) => String(p._id) === String(group.primaryProductId)
       );
-      if (primaryProduct) {
+      const primaryUsable =
+        primaryProduct &&
+        (this.isProductInStock(primaryProduct) || !hasInStockMembers) &&
+        (eligibleProducts.length === 0 || this.isProductEligible(primaryProduct));
+      if (primaryUsable) {
         return primaryProduct;
       }
     }
@@ -252,7 +264,7 @@ class ProductGroupService {
         const rep = this.selectRepresentative(group, memberProducts);
         const repId = rep?._id || null;
 
-        if (group.primaryProductId && String(group.primaryProductId) !== String(repId || '')) {
+        if (String(group.primaryProductId || '') !== String(repId || '')) {
           await ProductGroup.updateOne({ _id: groupId }, { $set: { primaryProductId: repId } });
         }
         return repId;
@@ -263,11 +275,13 @@ class ProductGroupService {
     });
   }
 
-  async refreshAffectedGroups(productId) {
-    if (!productId) return;
+  async refreshAffectedGroups(productIds) {
+    const rawIds = Array.isArray(productIds) ? productIds : [productIds];
+    const validIds = rawIds.filter((id) => mongoose.isValidObjectId(id));
+    if (!validIds.length) return;
     try {
       const affected = await ProductGroup.find({
-        productIds: productId,
+        productIds: { $in: validIds },
         status: 'active',
         'meta.deletedAt': null,
       }).select('_id').lean();
@@ -276,8 +290,53 @@ class ProductGroupService {
         await this.recalculateGroupRepresentative(g._id);
       }
     } catch (err) {
-      console.error(`[ProductGroupService] Error refreshing affected groups for product ${productId}:`, err);
+      console.error('[ProductGroupService] Error refreshing affected groups:', err);
     }
+  }
+
+  /**
+   * Marks ornate products sold / Out of Stock (e.g. on order acceptance) and switches
+   * each affected active group's primary product to the next highest-price in-stock product.
+   */
+  async markOrnateProductsSoldAndRefreshGroups(productIds = [], userId = null) {
+    const validIds = (Array.isArray(productIds) ? productIds : [productIds]).filter((id) =>
+      mongoose.isValidObjectId(id)
+    );
+    if (!validIds.length) return { modifiedCount: 0, affectedOrnateIds: [] };
+
+    const ornateProducts = await Product.find({
+      _id: { $in: validIds },
+      isOrnate: true,
+      'meta.deletedAt': null,
+    })
+      .select('_id')
+      .lean();
+
+    const ornateIds = ornateProducts.map((p) => p._id);
+    if (!ornateIds.length) return { modifiedCount: 0, affectedOrnateIds: [] };
+
+    const updateResult = await Product.updateMany(
+      {
+        _id: { $in: ornateIds },
+        isOrnate: true,
+        'meta.deletedAt': null,
+      },
+      {
+        $set: {
+          stockStatus: 'Out of Stock',
+          'ornate.stockQty': 0,
+          'meta.updatedAt': new Date(),
+          ...(userId ? { 'meta.updatedBy': userId } : {}),
+        },
+      }
+    );
+
+    await this.refreshAffectedGroups(ornateIds);
+
+    return {
+      modifiedCount: updateResult?.modifiedCount || 0,
+      affectedOrnateIds: ornateIds,
+    };
   }
 
   computeGroupSummary(group, products = []) {
@@ -365,8 +424,7 @@ class ProductGroupService {
       const approvedProductIds = await Product.find({
         isOrnate: true,
         status: { $in: ['approved', 'active'] },
-        'ornate.isSold': { $ne: true },
-        stockStatus: { $ne: 'Sold' },
+        stockStatus: { $nin: ['Sold', 'Out of Stock'] },
         'meta.deletedAt': null,
       }).distinct('_id');
       return { productIds: { $in: approvedProductIds } };
@@ -376,8 +434,7 @@ class ProductGroupService {
       const soldProductIds = await Product.find({
         isOrnate: true,
         $or: [
-          { 'ornate.isSold': true },
-          { stockStatus: 'Sold' },
+          { stockStatus: { $in: ['Sold', 'Out of Stock'] } },
           { status: 'sold' },
         ],
         'meta.deletedAt': null,
@@ -388,13 +445,106 @@ class ProductGroupService {
     return null;
   }
 
+  /**
+   * Sync non-deleted, non-sold member products when a group transitions active <-> inactive (draft).
+   */
+  async _syncGroupProductsStatus(group, nextProductStatus, userId = null) {
+    const productIds = Array.isArray(group?.productIds) ? group.productIds.filter(Boolean) : [];
+    if (!productIds.length) {
+      return { modifiedCount: 0 };
+    }
+
+    const filter = {
+      _id: { $in: productIds },
+      'meta.deletedAt': null,
+      stockStatus: { $nin: ['Sold', 'Out of Stock'] },
+      status: { $ne: 'sold' },
+    };
+
+    const result = await Product.updateMany(filter, {
+      $set: {
+        status: nextProductStatus,
+        'meta.updatedBy': userId,
+        'meta.updatedAt': new Date(),
+      },
+    });
+
+    return result;
+  }
+
+  /**
+   * Shared filter builder for getGroups & getGroupsSummary so active/draft/approved tabs behave uniformly.
+   */
+  async _buildGroupListFilter(queryParams = {}) {
+    const filter = { 'meta.deletedAt': null };
+    const andConditions = [];
+
+    const statusParam = queryParams.productStatus || queryParams.status;
+    const productCondition = await this.buildProductStatusConditions(statusParam);
+
+    if (statusParam === 'draft' && productCondition) {
+      andConditions.push({
+        $or: [{ status: 'inactive' }, { productIds: productCondition.productIds }],
+      });
+    } else if (statusParam === 'approved' && productCondition) {
+      filter.status = 'active';
+      andConditions.push({ productIds: productCondition.productIds });
+    } else if (productCondition) {
+      andConditions.push({ productIds: productCondition.productIds });
+    } else if (queryParams.status && queryParams.status !== 'all') {
+      filter.status = queryParams.status;
+    } else if (!queryParams.status || queryParams.status === 'active') {
+      filter.status = 'active';
+    }
+
+    if (queryParams.search && queryParams.search.trim()) {
+      const term = queryParams.search.trim();
+      const escaped = term.replace(/[-[\]{}()*+?.,\\^$|#\s]/g, '\\$&');
+      const searchRegex = { $regex: escaped, $options: 'i' };
+
+      const matchingProductIds = await Product.find(
+        {
+          isOrnate: true,
+          $or: [
+            { 'basicInfo.sku': searchRegex },
+            { 'ornate.tagNo': searchRegex },
+            { 'basicInfo.title': searchRegex },
+            { 'ornate.barcode': searchRegex },
+          ],
+        },
+        { _id: 1 }
+      ).distinct('_id');
+
+      andConditions.push({
+        $or: [
+          { groupName: searchRegex },
+          { groupCode: searchRegex },
+          { slug: searchRegex },
+          { productIds: { $in: matchingProductIds } },
+        ],
+      });
+    }
+
+    if (queryParams.groupType === 'single') {
+      andConditions.push({ productIds: { $size: 1 } });
+    } else if (queryParams.groupType === 'multi') {
+      andConditions.push({ 'productIds.1': { $exists: true } });
+    }
+
+    if (andConditions.length > 0) {
+      filter.$and = andConditions;
+    }
+
+    return filter;
+  }
+
   async getTabCounts() {
-    const baseGroupFilter = { status: 'active', 'meta.deletedAt': null };
+    const allGroupFilter = { 'meta.deletedAt': null };
 
-    // 1. All Groups (all active groups)
-    const all = await ProductGroup.countDocuments(baseGroupFilter);
+    // 1. All Groups (all non-deleted groups across active & inactive/draft)
+    const all = await ProductGroup.countDocuments(allGroupFilter);
 
-    // 2. Draft Groups: groups containing draft/inactive ornate products
+    // 2. Draft Groups: inactive groups or groups containing draft/inactive ornate products
     const draftProductIds = await Product.find({
       isOrnate: true,
       status: { $in: ['draft', 'inactive'] },
@@ -402,37 +552,36 @@ class ProductGroupService {
     }).distinct('_id');
 
     const draft = await ProductGroup.countDocuments({
-      ...baseGroupFilter,
-      productIds: { $in: draftProductIds },
+      ...allGroupFilter,
+      $or: [{ status: 'inactive' }, { productIds: { $in: draftProductIds } }],
     });
 
-    // 3. Approved Groups: groups containing approved ornate products (not sold)
+    // 3. Approved Groups: active groups containing approved ornate products (not sold)
     const approvedProductIds = await Product.find({
       isOrnate: true,
       status: { $in: ['approved', 'active'] },
-      'ornate.isSold': { $ne: true },
-      stockStatus: { $ne: 'Sold' },
+      stockStatus: { $nin: ['Sold', 'Out of Stock'] },
       'meta.deletedAt': null,
     }).distinct('_id');
 
     const approved = await ProductGroup.countDocuments({
-      ...baseGroupFilter,
+      status: 'active',
+      'meta.deletedAt': null,
       productIds: { $in: approvedProductIds },
     });
 
-    // 4. Sold Groups: groups containing sold ornate products
+    // 4. Sold Groups: groups containing sold / out-of-stock ornate products
     const soldProductIds = await Product.find({
       isOrnate: true,
       $or: [
-        { 'ornate.isSold': true },
-        { stockStatus: 'Sold' },
+        { stockStatus: { $in: ['Sold', 'Out of Stock'] } },
         { status: 'sold' },
       ],
       'meta.deletedAt': null,
     }).distinct('_id');
 
     const sold = await ProductGroup.countDocuments({
-      ...baseGroupFilter,
+      ...allGroupFilter,
       productIds: { $in: soldProductIds },
     });
 
@@ -444,13 +593,13 @@ class ProductGroupService {
 
     // 6. 1-Product Groups (groups containing exactly 1 product)
     const single = await ProductGroup.countDocuments({
-      ...baseGroupFilter,
+      ...allGroupFilter,
       productIds: { $size: 1 },
     });
 
     // 7. Multi-Product Groups (groups containing 2+ products)
     const multi = await ProductGroup.countDocuments({
-      ...baseGroupFilter,
+      ...allGroupFilter,
       'productIds.1': { $exists: true },
     });
 
@@ -467,73 +616,7 @@ class ProductGroupService {
 
   async getGroups(queryParams = {}) {
     const { page, limit, skip } = getPagination(queryParams);
-    const filter = { 'meta.deletedAt': null };
-
-    const statusParam = queryParams.productStatus || queryParams.status;
-    const productCondition = await this.buildProductStatusConditions(statusParam);
-
-    if (productCondition) {
-      filter.productIds = productCondition.productIds;
-      filter.status = 'active';
-    } else if (queryParams.status && queryParams.status !== 'all') {
-      filter.status = queryParams.status;
-    } else if (!queryParams.status || queryParams.status === 'active') {
-      filter.status = 'active';
-    }
-
-    if (queryParams.search && queryParams.search.trim()) {
-      const term = queryParams.search.trim();
-      const escaped = term.replace(/[-[\]{}()*+?.,\\^$|#\s]/g, '\\$&');
-      const searchRegex = { $regex: escaped, $options: 'i' };
-
-      // Find products matching SKU/tag to match group
-      const matchingProductIds = await Product.find(
-        {
-          isOrnate: true,
-          $or: [
-            { 'basicInfo.sku': searchRegex },
-            { 'ornate.tagNo': searchRegex },
-            { 'basicInfo.title': searchRegex },
-            { 'ornate.barcode': searchRegex },
-          ],
-        },
-        { _id: 1 }
-      ).distinct('_id');
-
-      const searchConditions = [
-        { groupName: searchRegex },
-        { groupCode: searchRegex },
-        { slug: searchRegex },
-        { productIds: { $in: matchingProductIds } },
-      ];
-
-      if (filter.productIds) {
-        filter.$and = [
-          { productIds: filter.productIds },
-          { $or: searchConditions },
-        ];
-        delete filter.productIds;
-      } else {
-        filter.$or = searchConditions;
-      }
-    }
-
-    // Filter by group type (single product vs multiple products)
-    if (queryParams.groupType === 'single') {
-      const singleCondition = { productIds: { $size: 1 } };
-      if (filter.$and) {
-        filter.$and.push(singleCondition);
-      } else {
-        filter.$and = [singleCondition];
-      }
-    } else if (queryParams.groupType === 'multi') {
-      const multiCondition = { 'productIds.1': { $exists: true } };
-      if (filter.$and) {
-        filter.$and.push(multiCondition);
-      } else {
-        filter.$and = [multiCondition];
-      }
-    }
+    const filter = await this._buildGroupListFilter(queryParams);
 
     const total = await ProductGroup.countDocuments(filter);
 
@@ -661,72 +744,7 @@ class ProductGroupService {
 
   async getGroupsSummary(queryParams = {}) {
     const { page, limit, skip } = getPagination(queryParams);
-    const filter = { 'meta.deletedAt': null };
-
-    const statusParam = queryParams.productStatus || queryParams.status;
-    const productCondition = await this.buildProductStatusConditions(statusParam);
-
-    if (productCondition) {
-      filter.productIds = productCondition.productIds;
-      filter.status = 'active';
-    } else if (queryParams.status && queryParams.status !== 'all') {
-      filter.status = queryParams.status;
-    } else if (!queryParams.status || queryParams.status === 'active') {
-      filter.status = 'active';
-    }
-
-    if (queryParams.search && queryParams.search.trim()) {
-      const term = queryParams.search.trim();
-      const escaped = term.replace(/[-[\]{}()*+?.,\\^$|#\s]/g, '\\$&');
-      const searchRegex = { $regex: escaped, $options: 'i' };
-
-      const matchingProductIds = await Product.find(
-        {
-          isOrnate: true,
-          $or: [
-            { 'basicInfo.sku': searchRegex },
-            { 'ornate.tagNo': searchRegex },
-            { 'basicInfo.title': searchRegex },
-            { 'ornate.barcode': searchRegex },
-          ],
-        },
-        { _id: 1 }
-      ).distinct('_id');
-
-      const searchConditions = [
-        { groupName: searchRegex },
-        { groupCode: searchRegex },
-        { slug: searchRegex },
-        { productIds: { $in: matchingProductIds } },
-      ];
-
-      if (filter.productIds) {
-        filter.$and = [
-          { productIds: filter.productIds },
-          { $or: searchConditions },
-        ];
-        delete filter.productIds;
-      } else {
-        filter.$or = searchConditions;
-      }
-    }
-
-    // Filter by group type (single product vs multiple products)
-    if (queryParams.groupType === 'single') {
-      const singleCondition = { productIds: { $size: 1 } };
-      if (filter.$and) {
-        filter.$and.push(singleCondition);
-      } else {
-        filter.$and = [singleCondition];
-      }
-    } else if (queryParams.groupType === 'multi') {
-      const multiCondition = { 'productIds.1': { $exists: true } };
-      if (filter.$and) {
-        filter.$and.push(multiCondition);
-      } else {
-        filter.$and = [multiCondition];
-      }
-    }
+    const filter = await this._buildGroupListFilter(queryParams);
 
     const total = await ProductGroup.countDocuments(filter);
 
@@ -880,7 +898,7 @@ class ProductGroupService {
       slug: safeSlug,
       productIds: validIds,
       primaryProductId,
-      status: data.status || 'active',
+      status: data.status || 'inactive',
 
       meta: {
         createdBy: userId,
@@ -915,7 +933,11 @@ class ProductGroupService {
       group.slug = nextSlug;
     }
 
+    const previousStatus = group.status;
+    let shouldSyncProducts = false;
+
     if (data.status && ['active', 'inactive'].includes(data.status)) {
+      shouldSyncProducts = data.status !== previousStatus;
       group.status = data.status;
     }
 
@@ -938,6 +960,13 @@ class ProductGroupService {
     }
 
     await group.save();
+    if (shouldSyncProducts) {
+      await this._syncGroupProductsStatus(
+        group,
+        group.status === 'active' ? 'approved' : 'draft',
+        userId
+      );
+    }
     await this.recalculateGroupRepresentative(group._id);
     return this.getGroupById(group._id);
   }
@@ -1367,7 +1396,7 @@ class ProductGroupService {
     const filter = {
       _id: { $in: targetIds },
       'meta.deletedAt': null,
-      'ornate.isSold': { $ne: true },
+      status: { $ne: 'sold' },
       $or: [
         { stockStatus: 'In Stock' },
         { stockStatus: { $regex: /^in stock$/i } },
@@ -1383,6 +1412,20 @@ class ProductGroupService {
         'meta.updatedAt': new Date(),
       },
     });
+
+    const isWholeGroup = !Array.isArray(productIds) || productIds.length === 0;
+    if ((isWholeGroup || updateResult.modifiedCount > 0) && group.status !== 'active') {
+      await ProductGroup.updateOne(
+        { _id: groupId },
+        {
+          $set: {
+            status: 'active',
+            'meta.updatedBy': userId,
+            'meta.updatedAt': new Date(),
+          },
+        }
+      );
+    }
 
     await this.recalculateGroupRepresentative(groupId);
 
@@ -1416,7 +1459,8 @@ class ProductGroupService {
     const filter = {
       _id: { $in: targetIds },
       'meta.deletedAt': null,
-      'ornate.isSold': { $ne: true },
+      stockStatus: { $nin: ['Sold', 'Out of Stock'] },
+      status: { $ne: 'sold' },
     };
 
     const updateResult = await Product.updateMany(filter, {
@@ -1426,6 +1470,31 @@ class ProductGroupService {
         'meta.updatedAt': new Date(),
       },
     });
+
+    const isWholeGroup = !Array.isArray(productIds) || productIds.length === 0;
+    let shouldDeactivateGroup = isWholeGroup;
+    if (!shouldDeactivateGroup) {
+      const remainingApprovedCount = await Product.countDocuments({
+        _id: { $in: group.productIds || [] },
+        'meta.deletedAt': null,
+        stockStatus: { $nin: ['Sold', 'Out of Stock'] },
+        status: { $in: ['approved', 'active'] },
+      });
+      shouldDeactivateGroup = remainingApprovedCount === 0;
+    }
+
+    if (shouldDeactivateGroup && group.status !== 'inactive') {
+      await ProductGroup.updateOne(
+        { _id: groupId },
+        {
+          $set: {
+            status: 'inactive',
+            'meta.updatedBy': userId,
+            'meta.updatedAt': new Date(),
+          },
+        }
+      );
+    }
 
     await this.recalculateGroupRepresentative(groupId);
 
@@ -1476,7 +1545,7 @@ class ProductGroupService {
     const filter = {
       _id: { $in: allProductIds },
       'meta.deletedAt': null,
-      'ornate.isSold': { $ne: true },
+      status: { $ne: 'sold' },
       $or: [
         { stockStatus: 'In Stock' },
         { stockStatus: { $regex: /^in stock$/i } },
@@ -1493,6 +1562,17 @@ class ProductGroupService {
       },
     });
 
+    await ProductGroup.updateMany(
+      { _id: { $in: validGroupIds }, status: { $ne: 'active' } },
+      {
+        $set: {
+          status: 'active',
+          'meta.updatedBy': userId,
+          'meta.updatedAt': new Date(),
+        },
+      }
+    );
+
     for (const g of groups) {
       await this.recalculateGroupRepresentative(g._id);
     }
@@ -1507,9 +1587,9 @@ class ProductGroupService {
   async getUngroupedProducts(queryParams = {}) {
     const { page, limit, skip } = getPagination(queryParams);
 
-    // 1. Collect all productIds in active groups
+    // 1. Collect all productIds already assigned to non-deleted groups (active or inactive/draft)
     const activeGroups = await ProductGroup.find(
-      { status: 'active', 'meta.deletedAt': null },
+      { 'meta.deletedAt': null },
       { productIds: 1 }
     ).lean();
 
@@ -1635,6 +1715,9 @@ class ProductGroupService {
         } else if (f === 'descriptionSections') {
           beforeVal = target.descriptionSections || [];
           afterVal = source.descriptionSections || [];
+        } else if (f === 'demoMetrics') {
+          beforeVal = target.demoMetrics || { soldCount: 0, reviewCount: 0, rating: 5 };
+          afterVal = source.demoMetrics || { soldCount: 0, reviewCount: 0, rating: 5 };
         } else if (f === 'title') {
           beforeVal = target.basicInfo?.title || '';
           afterVal = source.basicInfo?.title || '';
@@ -1731,6 +1814,12 @@ class ProductGroupService {
         updatePayload.productSpecifications = source.productSpecifications || [];
       } else if (f === 'descriptionSections') {
         updatePayload.descriptionSections = source.descriptionSections || [];
+      } else if (f === 'demoMetrics') {
+        updatePayload.demoMetrics = {
+          soldCount: Number(source.demoMetrics?.soldCount || 0),
+          reviewCount: Number(source.demoMetrics?.reviewCount || 0),
+          rating: source.demoMetrics?.rating ?? 5,
+        };
       } else if (f === 'title') {
         updatePayload['basicInfo.title'] = source.basicInfo?.title || '';
       } else if (f === 'salePrice') {

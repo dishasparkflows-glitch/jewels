@@ -496,6 +496,7 @@ async function syncOrnateSoldLabels(sessionIdOverride, userId = null) {
   );
 
   let upsertedCount = 0;
+  const affectedProductIds = new Set();
   for (const label of labelDetails) {
     const uniqueLabelID = label.UniqueLabelID || label.BarcodeNo || label.LabelNo;
     if (!uniqueLabelID) continue;
@@ -516,7 +517,6 @@ async function syncOrnateSoldLabels(sessionIdOverride, userId = null) {
           isOrnate: true,
           productType: 'silver',
           'pricing.salePrice': salePrice,
-          'ornate.isSold': true,
           'ornate.stockQty': 0,
           'meta.updatedAt': new Date(),
           ...(actorId ? { 'meta.updatedBy': actorId } : {}),
@@ -543,6 +543,7 @@ async function syncOrnateSoldLabels(sessionIdOverride, userId = null) {
     );
 
     if (soldProduct) {
+      affectedProductIds.add(String(soldProduct._id));
       try {
         await productGroupService.assignOrnateProductToGroup(soldProduct, label);
       } catch (groupErr) {
@@ -559,15 +560,23 @@ async function syncOrnateSoldLabels(sessionIdOverride, userId = null) {
 
   let modifiedCount = 0;
   if (soldIds.length > 0) {
+    const soldIdentifierFilter = {
+      isOrnate: true,
+      ...buildProductIdentifierQuery(soldIds),
+    };
+    const matchedProducts = await Product.find({
+      ...soldIdentifierFilter,
+      'meta.deletedAt': null,
+    })
+      .select('_id')
+      .lean();
+    matchedProducts.forEach((p) => affectedProductIds.add(String(p._id)));
+
     const result = await Product.updateMany(
-      {
-        isOrnate: true,
-        ...buildProductIdentifierQuery(soldIds),
-      },
+      soldIdentifierFilter,
       {
         $set: {
           stockStatus: 'Out of Stock',
-          'ornate.isSold': true,
           'ornate.stockQty': 0,
           'meta.updatedAt': new Date(),
           ...(actorId ? { 'meta.updatedBy': actorId } : {}),
@@ -575,6 +584,10 @@ async function syncOrnateSoldLabels(sessionIdOverride, userId = null) {
       }
     );
     modifiedCount = result.modifiedCount;
+  }
+
+  if (affectedProductIds.size > 0) {
+    await productGroupService.refreshAffectedGroups(Array.from(affectedProductIds));
   }
 
   const totalProcessed = Math.max(upsertedCount, modifiedCount);
@@ -645,9 +658,9 @@ async function getOrnateErpSoldLabels() {
       currentInStock: dbProduct ? (dbProduct.ornate?.stockQty ?? 0) : 0,
       alreadySoldInDb: dbProduct
         ? Boolean(
-            dbProduct.ornate?.isSold ||
             dbProduct.ornate?.stockQty === 0 ||
-            dbProduct.stockStatus === 'Out of Stock'
+            dbProduct.stockStatus === 'Out of Stock' ||
+            dbProduct.stockStatus === 'Sold'
           )
         : false,
     };
@@ -676,7 +689,6 @@ async function syncSpecificSoldLabels(productIds, userId = null) {
     {
       $set: {
         stockStatus: 'Out of Stock',
-        'ornate.isSold': true,
         'ornate.stockQty': 0,
         'meta.updatedAt': new Date(),
         ...(actorId ? { 'meta.updatedBy': actorId } : {}),

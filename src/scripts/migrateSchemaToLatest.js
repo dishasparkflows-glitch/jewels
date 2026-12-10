@@ -23,7 +23,7 @@
  *    blocks; preserves genuinely extra fields (except `featured` & `subType` on products).
  * 7. Product Slugs & Nested Mapping: Generates `basicInfo.slug` from `title`,
  *    sets `productType: "gold"`, `isOrnate: false`, maps `status` (`active`->`approved`,
- *    `inactive`->`draft`), converts `promoBanner` to `ObjectId[]`, maps `basicInfo`,
+ *    `inactive`->`draft`), converts `promoBannerIds` to `ObjectId[]`, maps `basicInfo`,
  *    `pricing`, `specifications`, `*Ids`, `variants`, stone rows, and `colorImages`.
  * 8. Master Sync: Syncs `filters` (with `categoryConfigs` mapped to TO_DB
  *    categories), `settings`, `top_announcements`, and `modules` from MASTER_DB
@@ -161,6 +161,63 @@ function mapStoneRowIds(row, includeColorAndClarity = false) {
 }
 
 // Collection-specific schema transformers (operate on cloned document `doc`, preserving extra fields)
+function mapBirthMonthsToGemstoneTypeIds(doc, ctx) {
+  const existingGemIds = Array.isArray(doc.gemstoneTypeIds)
+    ? doc.gemstoneTypeIds.map(toObjectId).filter((id) => id && mongoose.isValidObjectId(id))
+    : [];
+  const seenGemIds = new Set(existingGemIds.map((id) => String(id)));
+  const resolvedGemIds = [...existingGemIds];
+
+  const birthMonthList = Array.isArray(doc.birthMonth)
+    ? doc.birthMonth
+    : doc.birthMonth
+    ? [doc.birthMonth]
+    : [];
+
+  if (birthMonthList.length > 0 && ctx?.stats) {
+    ctx.stats.productsWithBirthMonth++;
+  }
+
+  let matchedFromBirthMonth = false;
+  for (const rawVal of birthMonthList) {
+    const monthStr = String(rawVal || '').trim();
+    if (!monthStr) continue;
+
+    const stoneName =
+      ctx?.birthMonthToStoneName?.get(monthStr.toLowerCase()) ||
+      ctx?.birthMonthToStoneName?.get(monthStr) ||
+      '';
+    const stoneKey = stoneName.trim().toLowerCase();
+    const matchedGemId =
+      (stoneKey &&
+        (ctx?.stoneNameToGemstoneId?.get(stoneKey) ||
+          ctx?.stoneNameToGemstoneId?.get(generateSlug(stoneName)))) ||
+      null;
+
+    if (matchedGemId) {
+      const hex = String(matchedGemId);
+      if (!seenGemIds.has(hex)) {
+        seenGemIds.add(hex);
+        resolvedGemIds.push(matchedGemId);
+      }
+      matchedFromBirthMonth = true;
+    } else if (ctx?.stats) {
+      const label = stoneName ? `${monthStr} -> ${stoneName}` : monthStr;
+      ctx.stats.unmatchedBirthMonths.set(
+        label,
+        (ctx.stats.unmatchedBirthMonths.get(label) || 0) + 1
+      );
+    }
+  }
+
+  if (resolvedGemIds.length > 0) {
+    doc.gemstoneTypeIds = resolvedGemIds;
+    if (matchedFromBirthMonth && ctx?.stats) {
+      ctx.stats.productsMappedGemstoneTypes++;
+    }
+  }
+}
+
 const transformers = {
   products: (doc, ctx) => {
     const currentBasic = doc.basicInfo || {};
@@ -233,10 +290,12 @@ const transformers = {
       doc.metalColorIds = Array.isArray(doc.metalColors) ? doc.metalColors : [doc.metalColors];
     }
 
-    // Convert promoBanner IDs from string to MongoDB ObjectId
-    if (doc.promoBanner !== undefined) {
-      const promoArr = Array.isArray(doc.promoBanner) ? doc.promoBanner : [doc.promoBanner];
-      doc.promoBanner = promoArr
+    mapBirthMonthsToGemstoneTypeIds(doc, ctx);
+
+    // Convert promoBannerIds IDs from string to MongoDB ObjectId
+    if (doc.promoBannerIds !== undefined) {
+      const promoArr = Array.isArray(doc.promoBannerIds) ? doc.promoBannerIds : [doc.promoBannerIds];
+      doc.promoBannerIds = promoArr
         .filter((id) => id && mongoose.isValidObjectId(id))
         .map((id) =>
           id instanceof mongoose.Types.ObjectId ? id : new mongoose.Types.ObjectId(String(id))
@@ -347,6 +406,7 @@ const transformers = {
       'menuItem',
       'size',
       'metalColors',
+      'birthMonth',
       'featured',
       'subType',
     ];
@@ -1021,6 +1081,53 @@ function consolidateCollectionBanners(transformedBanners) {
   };
 }
 
+async function buildProductLookupContext({ sourceDb, targetDb }) {
+  const [birthstones, gemstoneTypes] = await Promise.all([
+    sourceDb
+      .collection('birthstones')
+      .find({ isDeleted: { $ne: true } })
+      .toArray(),
+    targetDb
+      .collection('gemstone_types')
+      .find({
+        isDeleted: { $ne: true },
+        $or: [{ 'meta.deletedAt': null }, { 'meta.deletedAt': { $exists: false } }],
+      })
+      .toArray(),
+  ]);
+
+  const birthMonthToStoneName = new Map();
+  for (const bs of birthstones) {
+    const stoneName = String(bs.stoneName || '').trim();
+    if (!stoneName) continue;
+    const monthKey = String(bs.month || '').trim().toLowerCase();
+    if (monthKey) birthMonthToStoneName.set(monthKey, stoneName);
+    if (bs._id) birthMonthToStoneName.set(String(bs._id), stoneName);
+  }
+
+  const stoneNameToGemstoneId = new Map();
+  for (const gt of gemstoneTypes) {
+    const gtId = toObjectId(gt._id);
+    if (!gtId) continue;
+    const nameKey = String(gt.name || '').trim().toLowerCase();
+    const slugKey = String(gt.slug || '').trim().toLowerCase();
+    if (nameKey) stoneNameToGemstoneId.set(nameKey, gtId);
+    if (slugKey) stoneNameToGemstoneId.set(slugKey, gtId);
+    if (gt.name) stoneNameToGemstoneId.set(generateSlug(gt.name), gtId);
+  }
+
+  return {
+    usedSlugs: new Set(),
+    birthMonthToStoneName,
+    stoneNameToGemstoneId,
+    stats: {
+      productsWithBirthMonth: 0,
+      productsMappedGemstoneTypes: 0,
+      unmatchedBirthMonths: new Map(),
+    },
+  };
+}
+
 async function migrateStandardCollection({ sourceDb, targetDb, sourceLabel, collName, isExecute }) {
   const fromColl = sourceDb.collection(collName);
   const totalFromCount = await fromColl.countDocuments();
@@ -1042,9 +1149,10 @@ async function migrateStandardCollection({ sourceDb, targetDb, sourceLabel, coll
   const toColl = targetDb.collection(collName);
   const uniqueIndexes = await getUniqueIndexes(toColl);
 
-  const ctx = {
-    usedSlugs: collName === 'products' ? new Set() : null,
-  };
+  const ctx =
+    collName === 'products'
+      ? await buildProductLookupContext({ sourceDb, targetDb })
+      : { usedSlugs: null };
 
   const cursor = fromColl.find(sourceFilter);
   let processed = 0;
@@ -1099,8 +1207,17 @@ async function migrateStandardCollection({ sourceDb, targetDb, sourceLabel, coll
 
   const toCountAfter =
     !isExecute && plannedBannerCount !== null ? plannedBannerCount : await toColl.countDocuments();
+  let productGemInfo = '';
+  if (collName === 'products' && ctx.stats) {
+    const unmatchedList = Array.from(ctx.stats.unmatchedBirthMonths.entries())
+      .map(([k, cnt]) => `${k} (${cnt})`)
+      .join(', ');
+    productGemInfo = ` Mapped gemstoneTypeIds on ${ctx.stats.productsMappedGemstoneTypes}/${ctx.stats.productsWithBirthMonth} birthMonth products${
+      unmatchedList ? ` [unmatched in TO_DB.gemstone_types: ${unmatchedList}]` : ''
+    }.`;
+  }
   console.log(
-    `  -> Processed ${processed} docs (skipped ${skippedDeletedCount} deleted).${consolidatedInfo}${totalConflictsResolved ? ` Unique conflicts resolved: ${totalConflictsResolved}.` : ''}`
+    `  -> Processed ${processed} docs (skipped ${skippedDeletedCount} deleted).${consolidatedInfo}${productGemInfo}${totalConflictsResolved ? ` Unique conflicts resolved: ${totalConflictsResolved}.` : ''}`
   );
 
   return {
@@ -1251,4 +1368,5 @@ if (require.main === module) {
 module.exports = {
   transformDocument,
   consolidateCollectionBanners,
+  buildProductLookupContext,
 };

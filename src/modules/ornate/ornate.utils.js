@@ -218,7 +218,7 @@ function buildProductPayloadFromLabel(label, {
 
   const title = label.ItemName?.trim() || label.GroupName?.trim() || `Ornate Jewellery ${sku}`;
   const inStockQty = (label.InStock ?? 1) > 0 ? (Number(label.Pcs) || 1) : 0;
-  const isSold = label.InStock === 0 || inStockQty === 0;
+  const isOutOfStock = label.InStock === 0 || inStockQty === 0;
   const description = label.Remark || label.ItemName || '';
   const baseMetalWeight = Number(label.NetWt) || Number(label.GrossWt) || 0;
   const baseLabourCharge = Number(label.LabourAmt) || 0;
@@ -282,13 +282,12 @@ function buildProductPayloadFromLabel(label, {
       labourAmt: baseLabourCharge,
       diamondAmt,
       stockQty: inStockQty,
-      isSold,
     },
 
     // Core schema fields
     productType: 'silver',
     isOrnate: true,
-    stockStatus: isSold ? 'Out of Stock' : 'In Stock',
+    stockStatus: isOutOfStock ? 'Out of Stock' : 'In Stock',
     visibility: {
       web: existingProduct?.visibility?.web !== undefined ? Boolean(existingProduct.visibility.web) : true,
       app: existingProduct?.visibility?.app !== undefined ? Boolean(existingProduct.visibility.app) : true,

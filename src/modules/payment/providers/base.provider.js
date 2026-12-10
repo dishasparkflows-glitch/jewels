@@ -1,4 +1,5 @@
 const Cart = require('../../cart/cart.model');
+const productGroupService = require('../../productGroup/productGroup.service');
 const ApiError = require('../../../utils/ApiError');
 
 class BasePaymentProvider {
@@ -54,7 +55,8 @@ class BasePaymentProvider {
     }
 
     // Advance orderStatus if pending
-    if (order.orderStatus === 'pending') {
+    const wasPending = order.orderStatus === 'pending';
+    if (wasPending) {
       order.orderStatus = 'processing';
     }
 
@@ -67,6 +69,15 @@ class BasePaymentProvider {
     order.orderTimeline.accepted.at = order.orderTimeline.accepted.at || new Date();
 
     await order.save();
+
+    if (wasPending && Array.isArray(order.items) && order.items.length > 0) {
+      const itemProductIds = order.items.map((it) => it?.refId?._id || it?.refId).filter(Boolean);
+      if (itemProductIds.length > 0) {
+        await productGroupService.markOrnateProductsSoldAndRefreshGroups(itemProductIds, null).catch((err) => {
+          console.warn('[Payment Ornate Stock Sync] Non-fatal:', err.message);
+        });
+      }
+    }
 
     // Clear cart if this order belongs to a registered user
     const orderUser = order.userId || order.user;

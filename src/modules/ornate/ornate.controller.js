@@ -2,7 +2,6 @@ const ornateService = require('./ornate.service');
 const ornateCron = require('./ornate.cron');
 const catchAsync = require('../../utils/catchAsync');
 const ApiResponse = require('../../utils/ApiResponse');
-const redisClient = require('../../utils/redisClient');
 
 class OrnateController {
   // ------------------------------- test ornate connection ----------------------------
@@ -121,10 +120,6 @@ class OrnateController {
       },
       req.user?._id
     );
-
-    if (!previewOnly && result.updatedCount > 0) {
-      await redisClient.deleteByPattern('products:*').catch(() => {});
-    }
 
     const msg = previewOnly
       ? `Preview ready: ${result.matchedCount} matched Ornate product(s)`

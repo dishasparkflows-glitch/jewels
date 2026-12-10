@@ -53,8 +53,11 @@ async function verify() {
   const withMeta = await db.collection('products').countDocuments({ meta: { $exists: true } });
   const withProductType = await db.collection('products').countDocuments({ productType: { $in: ['gold', 'silver'] } });
   const withIsOrnate = await db.collection('products').countDocuments({ isOrnate: { $type: 'bool' } });
+  const withGemstoneTypeIds = await db.collection('products').countDocuments({
+    gemstoneTypeIds: { $exists: true, $ne: [] },
+  });
   const stringPromoBannerCount = await db.collection('products').countDocuments({
-    promoBanner: { $elemMatch: { $type: 'string' } },
+    promoBannerIds: { $elemMatch: { $type: 'string' } },
   });
   const legacyStatusCount = await db.collection('products').countDocuments({
     status: { $nin: ['approved', 'draft'] },
@@ -75,6 +78,7 @@ async function verify() {
       { size: { $exists: true } },
       { metalColors: { $exists: true } },
       { gender: { $exists: true } },
+      { birthMonth: { $exists: true } },
       { featured: { $exists: true } },
       { subType: { $exists: true } },
     ],
@@ -87,7 +91,8 @@ async function verify() {
   console.log('Products with meta:', withMeta);
   console.log('Products with productType:', withProductType);
   console.log('Products with isOrnate (boolean):', withIsOrnate);
-  console.log('Products with string promoBanner items remaining:', stringPromoBannerCount);
+  console.log('Products with gemstoneTypeIds:', withGemstoneTypeIds);
+  console.log('Products with string promoBannerIds items remaining:', stringPromoBannerCount);
   console.log('Products with non-approved/draft status remaining:', legacyStatusCount);
   console.log('Products with legacy/skipped top-level fields remaining:', legacyProductTopFields);
 

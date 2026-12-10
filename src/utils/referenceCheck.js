@@ -110,7 +110,7 @@ const REFERENCE_RULES = {
     { model: 'Order', label: 'Order', fields: ['coupon.couponId'] },
   ],
   Banner: [
-    { model: 'Product', label: 'Product', fields: ['promoBanner'] },
+    { model: 'Product', label: 'Product', fields: ['promoBannerIds'] },
   ],
 };
 

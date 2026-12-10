@@ -412,12 +412,11 @@ const formatAdminListProduct = (p) => {
       .map((c) => (typeof c === 'object' && c !== null ? c.name : ''))
       .filter(Boolean),
     createdAt: p.meta?.createdAt || p.createdAt || null,
-    ...(p.ornate?.tagNo || p.ornate?.grossWt !== undefined || p.ornate?.isSold !== undefined
+    ...(p.ornate?.tagNo || p.ornate?.grossWt !== undefined
       ? {
           ornate: {
             ...(p.ornate.tagNo ? { tagNo: p.ornate.tagNo } : {}),
             ...(p.ornate.grossWt !== undefined ? { grossWt: p.ornate.grossWt } : {}),
-            ...(p.ornate.isSold !== undefined ? { isSold: p.ornate.isSold } : {}),
           },
         }
       : {}),

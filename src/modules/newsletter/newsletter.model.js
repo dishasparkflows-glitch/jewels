@@ -35,12 +35,6 @@ const newsletterSchema = new mongoose.Schema(
       trim: true,
       default: '',
     },
-    source: {
-      type: String,
-      enum: ['footer', 'popup', 'checkout', 'landing', 'admin', 'other'],
-      default: 'footer',
-      index: true,
-    },
     welcomeCouponCode: {
       type: String,
       trim: true,

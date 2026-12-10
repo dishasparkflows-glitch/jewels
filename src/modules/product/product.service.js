@@ -8,7 +8,6 @@ const productGroupService = require('../productGroup/productGroup.service');
 const HomeSection = require('../homeSection/homeSection.model');
 const Review = require('../review/review.model');
 const ApiError = require('../../utils/ApiError');
-const redisClient = require('../../utils/redisClient');
 const { getRequestContext } = require('../../utils/context');
 const { getPagination, getPaginationMeta } = require('../../utils/pagination');
 const { escapeRegex, parseCsvList } = require('../../utils/string');
@@ -157,7 +156,6 @@ const ADMIN_LIST_SELECT_FIELDS = [
   'ornate.grossWt',
   'ornate.firstPhoto',
   'ornate.ornateImages',
-  'ornate.isSold',
   'categoryIds',
   'meta.createdAt',
   'createdAt',
@@ -347,7 +345,6 @@ class ProductService {
     this._lastPricingRefreshAt = 0;
     this._certCache = null;
     this._vtoCache = null;
-    return redisClient.deleteByPattern('products:*').catch(() => {});
   }
 
   async _getCachedVtoMap() {
@@ -584,7 +581,7 @@ class ProductService {
       const bannerStr = String(queryParams.promoBanner).trim();
       const matchers = [bannerStr];
       if (mongoose.isValidObjectId(bannerStr)) matchers.push(new mongoose.Types.ObjectId(bannerStr));
-      filter.$and = [...(filter.$and || []), { promoBanner: { $in: matchers } }];
+      filter.$and = [...(filter.$and || []), { promoBannerIds: { $in: matchers } }];
     }
 
     let featuredHandpickedIds = [];

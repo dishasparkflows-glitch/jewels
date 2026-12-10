@@ -1,4 +1,5 @@
 const BaseLogisticsProvider = require('./base.logistics.provider');
+const productGroupService = require('../../productGroup/productGroup.service');
 const ApiError = require('../../../utils/ApiError');
 const { shiprocketRequest } = require('../../shiprocket/integrationToken.service');
 const {
@@ -226,10 +227,20 @@ class ShiprocketLogisticsProvider extends BaseLogisticsProvider {
       order.shiprocketInfo.labelUrl = labelUrl;
       order.shiprocketInfo.lastError = null;
 
-      if (order.orderStatus === 'pending') {
+      const wasPending = order.orderStatus === 'pending';
+      if (wasPending) {
         order.orderStatus = 'processing';
       }
       await order.save();
+
+      if (wasPending && Array.isArray(order.items) && order.items.length > 0) {
+        const itemProductIds = order.items.map((it) => it?.refId?._id || it?.refId).filter(Boolean);
+        if (itemProductIds.length > 0) {
+          await productGroupService.markOrnateProductsSoldAndRefreshGroups(itemProductIds, null).catch((err) => {
+            console.warn('[Shiprocket Ornate Stock Sync] Non-fatal:', err.message);
+          });
+        }
+      }
 
       return {
         success: true,

@@ -37,10 +37,6 @@ class NewsletterService {
       filter.status = queryParams.status;
     }
 
-    if (queryParams.source) {
-      filter.source = String(queryParams.source).trim();
-    }
-
     if (queryParams.startDate || queryParams.endDate) {
       filter.subscribedAt = {};
       if (queryParams.startDate) filter.subscribedAt.$gte = new Date(queryParams.startDate);
@@ -160,7 +156,6 @@ class NewsletterService {
       if (email) existing.email = email;
       if (whatsappNumber) existing.whatsapp = { countryCode, number: whatsappNumber };
       if (data.name) existing.name = String(data.name).trim();
-      if (data.source) existing.source = data.source;
       if (welcomeCoupon?.code && !existing.welcomeCouponCode) {
         existing.welcomeCouponCode = welcomeCoupon.code;
       }
@@ -190,7 +185,6 @@ class NewsletterService {
         number: whatsappNumber,
       },
       name: String(data.name || '').trim(),
-      source: data.source || 'footer',
       welcomeCouponCode: customCoupon || welcomeCoupon?.code || '',
       status: requestedStatus,
       subscribedAt: new Date(),
@@ -262,16 +256,11 @@ class NewsletterService {
     const baseFilter = { 'meta.deletedAt': null };
     const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
 
-    const [total, subscribed, unsubscribed, recent30Days, bySource] = await Promise.all([
+    const [total, subscribed, unsubscribed, recent30Days] = await Promise.all([
       Newsletter.countDocuments(baseFilter),
       Newsletter.countDocuments({ ...baseFilter, status: 'subscribed' }),
       Newsletter.countDocuments({ ...baseFilter, status: 'unsubscribed' }),
       Newsletter.countDocuments({ ...baseFilter, subscribedAt: { $gte: thirtyDaysAgo } }),
-      Newsletter.aggregate([
-        { $match: baseFilter },
-        { $group: { _id: '$source', count: { $sum: 1 } } },
-        { $sort: { count: -1 } },
-      ]),
     ]);
 
     return {
@@ -279,7 +268,6 @@ class NewsletterService {
       subscribed,
       unsubscribed,
       recent30Days,
-      bySource: bySource.map((row) => ({ source: row._id || 'footer', count: row.count })),
     };
   }
 
@@ -295,7 +283,6 @@ class NewsletterService {
       'WhatsApp',
       'Name',
       'Status',
-      'Source',
       'Welcome Coupon',
       'Subscribed At',
     ];
@@ -312,7 +299,6 @@ class NewsletterService {
           wa,
           row.name || '',
           row.status || 'subscribed',
-          row.source || 'footer',
           row.welcomeCouponCode || '',
           row.subscribedAt ? new Date(row.subscribedAt).toISOString() : '',
         ]
@@ -383,7 +369,6 @@ class NewsletterService {
       if (data.status === 'subscribed') updateData.subscribedAt = new Date();
     }
     if (data.name !== undefined) updateData.name = String(data.name || '').trim();
-    if (data.source !== undefined) updateData.source = data.source;
     if (data.welcomeCouponCode !== undefined) {
       updateData.welcomeCouponCode = String(data.welcomeCouponCode || '').trim().toUpperCase();
     }

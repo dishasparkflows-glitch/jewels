@@ -77,7 +77,7 @@ class WhatsAppTemplateService {
         } else if (v.source === 'order.totalAmount') {
           val = context.order?.totalAmount ?? context.order?.totalPrice;
         } else if (v.source === 'order.items') {
-          val = context.order?.items || context.order?.orderItems;
+          val = context.order?.items;
         } else if (v.source === 'inquiry.customerName') {
           val = context.inquiry?.name || context.inquiry?.customerName || context.name;
         } else if (v.source === 'inquiry.jewelryType') {
@@ -194,7 +194,7 @@ class WhatsAppTemplateService {
 
     const [items, total] = await Promise.all([
       WhatsAppTemplate.find(filter)
-        .sort({ 'meta.createdAt': -1, createdAt: -1, _id: -1 })
+        .sort({ 'meta.createdAt': -1, _id: -1 })
         .skip(skip)
         .limit(limit)
         .lean(),
@@ -212,8 +212,8 @@ class WhatsAppTemplateService {
         language: t.language || doc.language || 'English',
         body: t.body || doc.body || '',
         variables: doc.variables || [],
-        createdAt: meta.createdAt || doc.createdAt,
-        updatedAt: meta.updatedAt || doc.updatedAt,
+        createdAt: meta.createdAt,
+        updatedAt: meta.updatedAt,
       };
     });
 
@@ -249,8 +249,8 @@ class WhatsAppTemplateService {
       category: t.category || doc.category || 'UTILITY',
       language: t.language || doc.language || 'English',
       body: t.body || doc.body || '',
-      createdAt: meta.createdAt || doc.createdAt,
-      updatedAt: meta.updatedAt || doc.updatedAt,
+      createdAt: meta.createdAt,
+      updatedAt: meta.updatedAt,
     };
   }
 

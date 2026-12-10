@@ -72,7 +72,7 @@ const SYSTEM_MODULES = [
     title: 'Metal Rates',
     group: 'Pricing Hub',
     path: '/pricing-hub/metal-rates',
-    apiPrefixes: ['/goldprice', '/gold-rates'],
+    apiPrefixes: ['/gold-rates'],
   },
   {
     id: 'diamond-rates',
@@ -178,7 +178,7 @@ const SYSTEM_MODULES = [
     title: 'Orders',
     group: 'Sales & Orders',
     path: '/orders',
-    apiPrefixes: ['/orders', '/payments', '/logistics', '/shiprocket'],
+    apiPrefixes: ['/orders', '/payments', '/logistics'],
   },
   {
     id: 'returns',

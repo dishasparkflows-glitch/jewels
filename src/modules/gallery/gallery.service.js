@@ -240,11 +240,11 @@ class GalleryService {
       };
 
       const matchTypes = typeAliases[type] || [type];
-      filter['display.type'] = { $in: matchTypes };
+      filter.type = { $in: matchTypes };
     }
 
     const banners = await Banner.find(filter)
-      .select('_id content.title display image status')
+      .select('_id content.title type display image status')
       .populate('display.categoryId', 'name')
       .sort({ 'meta.createdAt': -1 })
       .limit(100)
@@ -252,9 +252,9 @@ class GalleryService {
 
     return banners.map((b) => ({
       _id: b._id,
-      title: b.content?.title || `${b.display?.type || 'banner'}`,
-      type: b.display?.type || 'herobanner',
-      displayType: b.display?.type || 'banner',
+      title: b.content?.title || `${b.type || 'banner'}`,
+      type: b.type || 'herobanner',
+      displayType: b.type || 'banner',
       platform: b.display?.platform || 'web',
       categoryName: b.display?.categoryId?.name || null,
       themeId: theme?._id || null,
@@ -447,14 +447,14 @@ class GalleryService {
     if (bannerIds.length > 0) {
       try {
         const banners = await Banner.find({ _id: { $in: bannerIds } })
-          .select('_id content.title display image status')
+          .select('_id content.title type display image status')
           .populate('display.categoryId', 'name')
           .lean();
         bannerLookup = banners.reduce((acc, b) => {
           acc[String(b._id)] = {
             _id: b._id,
-            title: b.content?.title || `${b.display?.type || 'Banner'}`,
-            type: b.display?.type || 'herobanner',
+            title: b.content?.title || `${b.type || 'Banner'}`,
+            type: b.type || 'herobanner',
             categoryName: b.display?.categoryId?.name || null,
             status: b.status,
           };
@@ -534,14 +534,14 @@ class GalleryService {
     if (item.linkedRecord?.module === 'banner' && item.linkedRecord?.recordId) {
       try {
         const b = await Banner.findById(item.linkedRecord.recordId)
-          .select('_id content.title display image status')
+          .select('_id content.title type display image status')
           .populate('display.categoryId', 'name')
           .lean();
         if (b) {
           linkedBanner = {
             _id: b._id,
-            title: b.content?.title || `${b.display?.type || 'Banner'}`,
-            type: b.display?.type || 'herobanner',
+            title: b.content?.title || `${b.type || 'Banner'}`,
+            type: b.type || 'herobanner',
             categoryName: b.display?.categoryId?.name || null,
             status: b.status,
           };

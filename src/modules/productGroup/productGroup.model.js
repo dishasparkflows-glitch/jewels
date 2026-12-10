@@ -41,7 +41,6 @@ const productGroupSchema = new mongoose.Schema(
   {
     collection: 'product_groups',
     versionKey: false,
-    strictPopulate: false,
   }
 );
 

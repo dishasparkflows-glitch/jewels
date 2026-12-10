@@ -17,10 +17,6 @@ const themeSchema = new mongoose.Schema(
       fallbackThemeId: { type: mongoose.Schema.Types.ObjectId, ref: 'Theme', default: null },
     },
     publishedAt: { type: Date, default: null },
-    meta: {
-      type: mongoose.Schema.Types.Mixed,
-      default: () => ({ createdAt: new Date(), updatedAt: new Date(), deletedAt: null }),
-    },
   },
   { versionKey: false }
 );

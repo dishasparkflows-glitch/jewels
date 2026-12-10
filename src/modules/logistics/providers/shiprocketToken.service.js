@@ -1,11 +1,11 @@
-const axios = require('axios');
+﻿const axios = require('axios');
 const crypto = require('crypto');
-const IntegrationToken = require('../whatsapp/integrationToken.model');
-const { encryptToken, decryptToken } = require('../../utils/encryption');
+const IntegrationToken = require('../../whatsapp/integrationToken.model');
+const { encryptToken, decryptToken } = require('../../../utils/encryption');
 
 const {
   SHIPROCKET,
-} = require('../../config/constants');
+} = require('../../../config/constants');
 
 const PROVIDER = 'shiprocket';
 const ACCOUNT_KEY = 'default';

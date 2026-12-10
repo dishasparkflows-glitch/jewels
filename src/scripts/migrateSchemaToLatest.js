@@ -421,12 +421,12 @@ const transformers = {
     const categoryId = toObjectId(
       curDisplay.categoryId !== undefined ? curDisplay.categoryId : doc.category || null
     );
+    doc.type = doc.type || curDisplay.type || 'herobanner';
     doc.display = {
       categoryId,
       ...(Array.isArray(curDisplay.menuItemIds)
         ? { menuItemIds: curDisplay.menuItemIds.map(toObjectId) }
         : {}),
-      type: curDisplay.type || doc.type || 'herobanner',
       platform: curDisplay.platform || 'web',
       order: curDisplay.order !== undefined ? curDisplay.order : Number(doc.position) || 0,
     };
@@ -1005,7 +1005,7 @@ function consolidateCollectionBanners(transformedBanners) {
   const otherDocs = [];
 
   for (const doc of transformedBanners) {
-    if (doc.display?.type === 'collectionbanner') {
+    if (doc.type === 'collectionbanner') {
       collectionDocs.push(doc);
     } else {
       otherDocs.push(doc);
@@ -1059,12 +1059,12 @@ function consolidateCollectionBanners(transformedBanners) {
       title: primary.content?.title || 'Collection Banner',
       description: primary.content?.description || '',
     },
+    type: 'collectionbanner',
     display: {
       categoryId: primaryCategoryId || null,
       ...(Array.isArray(primary.display?.menuItemIds)
         ? { menuItemIds: primary.display.menuItemIds }
         : {}),
-      type: 'collectionbanner',
       platform: primary.display?.platform || 'web',
       order: 1,
     },
@@ -1190,7 +1190,7 @@ async function migrateStandardCollection({ sourceDb, targetDb, sourceLabel, coll
     if (mergedBannerId) {
       if (isExecute) {
         await toColl.deleteMany({
-          'display.type': 'collectionbanner',
+          type: 'collectionbanner',
           _id: { $ne: mergedBannerId },
         });
       }

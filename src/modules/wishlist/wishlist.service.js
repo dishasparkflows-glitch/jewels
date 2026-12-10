@@ -6,14 +6,13 @@ const { formatStorefrontProduct } = require('../product/product.utils');
 const WISHLIST_POPULATE_CONFIG = {
   path: 'items.refId',
   select: '_id basicInfo pricing colorImages metalColorIds productType isOrnate variants centerDiamondRows stockStatus categoryIds ornate.ornateImages price rate carat image.url images.url shapeId colorId clarityId typeId',
-  strictPopulate: false,
   populate: [
-    { path: 'metalColorIds', select: 'name colorCode colorCodeEnd code hex', strictPopulate: false },
-    { path: 'colorImages.metalColorId', select: 'name colorCode colorCodeEnd code hex', strictPopulate: false },
-    { path: 'colorId', select: 'name', strictPopulate: false },
-    { path: 'clarityId', select: 'name', strictPopulate: false },
-    { path: 'shapeId', select: 'name', strictPopulate: false },
-    { path: 'typeId', select: 'name', strictPopulate: false },
+    { path: 'metalColorIds', select: 'name colorCode colorCodeEnd' },
+    { path: 'colorImages.metalColorId', select: 'name colorCode colorCodeEnd' },
+    { path: 'colorId', select: 'name' },
+    { path: 'clarityId', select: 'name' },
+    { path: 'shapeId', select: 'name' },
+    { path: 'typeId', select: 'name' },
   ],
 };
 
@@ -24,14 +23,12 @@ function formatWishlistProduct(p) {
 
   const primaryImage = formatted.image || (Array.isArray(formatted.images) && formatted.images[0]) || '';
 
-  // Return clean metal colors needed for card swatches without redundant nested arrays
   const metalColors = (formatted.metalColors || []).map((mc) => ({
     _id: mc._id || mc.id,
     name: mc.name || '',
-    colorCode: mc.colorCode || mc.hex || '',
+    colorCode: mc.colorCode || '',
     colorCodeEnd: mc.colorCodeEnd || '',
-    hex: mc.hex || mc.colorCode || '',
-    firstPhoto: mc.firstPhoto || (Array.isArray(mc.images) ? mc.images[0] : '') || '',
+    firstPhoto: mc.firstPhoto || '',
   }));
 
   return {
@@ -39,8 +36,8 @@ function formatWishlistProduct(p) {
     refId: formatted._id,
     itemType: 'product',
     basicInfo: {
-      title: formatted.basicInfo?.title || formatted.title || '',
-      slug: formatted.basicInfo?.slug || formatted.slug || '',
+      title: formatted.basicInfo?.title || '',
+      slug: formatted.basicInfo?.slug || '',
     },
     pricing: {
       salePrice: formatted.pricing?.salePrice || 0,

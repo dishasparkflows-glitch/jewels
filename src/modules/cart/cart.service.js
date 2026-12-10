@@ -9,23 +9,15 @@ const ApiError = require('../../utils/ApiError');
 const cartPopulateOptions = [
   {
     path: 'items.refId',
-    select: 'basicInfo.title basicInfo.slug basicInfo.sku pricing.mrp pricing.salePrice pricing.calculatedPrice pricing.ornatePrice pricing.minPrice price rate colorImages.images.url ornate.ornateImages.url images.url image.url categoryIds productType carat colorId clarityId shapeId typeId',
-    strictPopulate: false,
+    select: 'basicInfo.title basicInfo.slug basicInfo.sku pricing.mrp pricing.salePrice pricing.calculatedPrice pricing.ornatePrice price rate colorImages.images.url ornate.ornateImages.url images.url image.url categoryIds productType carat colorId clarityId shapeId typeId',
     populate: [
-      { path: 'categoryIds', select: 'name', strictPopulate: false },
-      { path: 'colorId', select: 'name', strictPopulate: false },
-      { path: 'clarityId', select: 'name', strictPopulate: false },
-      { path: 'shapeId', select: 'name', strictPopulate: false },
-      { path: 'typeId', select: 'name', strictPopulate: false },
+      { path: 'categoryIds', select: 'name' },
+      { path: 'colorId', select: 'name' },
+      { path: 'clarityId', select: 'name' },
+      { path: 'shapeId', select: 'name' },
+      { path: 'typeId', select: 'name' },
     ],
   },
-  { path: 'items.selectedAttributes.metalPurity', select: 'name', strictPopulate: false },
-  { path: 'items.selectedAttributes.metalColor', select: 'name', strictPopulate: false },
-  { path: 'items.selectedAttributes.diamondType', select: 'name', strictPopulate: false },
-  { path: 'items.selectedAttributes.diamondShape', select: 'name', strictPopulate: false },
-  { path: 'items.selectedAttributes.diamondClarity', select: 'name', strictPopulate: false },
-  { path: 'items.selectedAttributes.diamondColor', select: 'name', strictPopulate: false },
-  { path: 'items.selectedAttributes.size', select: 'name', strictPopulate: false },
 ];
 
 const toObjectId = (val) => (val && mongoose.isValidObjectId(val) ? new mongoose.Types.ObjectId(val) : null);

@@ -120,8 +120,6 @@ async function loadAllFilterOptions() {
     GemstoneShape.find(activeFilter).sort({ order: 1, name: 1 }).select('_id name code iconSvg image').lean(),
   ]);
 
-  const caratWeights = [];
-
   const formattedDiamondTypes = diamondTypes.map((item) => ({
     _id: String(item._id),
     name: item.name,
@@ -132,13 +130,6 @@ async function loadAllFilterOptions() {
     _id: String(item._id),
     name: item.name,
     value: item.name,
-  }));
-
-  const formattedCaratWeights = caratWeights.map((item) => ({
-    _id: String(item._id),
-    name: item.name || (item.weight ? `${item.weight} Ct` : ''),
-    value: item.weight ? `${item.weight} Ct` : (item.name || ''),
-    weight: item.weight,
   }));
 
   const formattedCollections = collections.map((item) => ({
@@ -186,12 +177,9 @@ async function loadAllFilterOptions() {
     iconSvg: item.iconSvg || null,
   }));
 
-  const formattedBirthstones = [];
-
   return {
     'jewellery-types': formattedCategories,
     'price-range': [],
-    'carat-weights': formattedCaratWeights,
     'diamond-types': formattedDiamondTypes,
     'diamond-clarities': formattedDiamondClarities,
     'gemstone-types': formattedGemstoneTypes,
@@ -199,18 +187,13 @@ async function loadAllFilterOptions() {
     collections: formattedCollections,
     gender: genders,
     metal: metals,
-    birthstones: formattedBirthstones,
-    birthMonth: formattedBirthstones,
-    'birthstone-months': formattedBirthstones,
     _raw: {
       diamondTypes: formattedDiamondTypes,
       diamondClarities: formattedDiamondClarities,
-      caratWeights: formattedCaratWeights,
       gemstoneTypes: formattedGemstoneTypes,
       gemstoneShapes: formattedGemstoneShapes,
       collections: formattedCollections,
       categories: formattedCategories,
-      birthstones: formattedBirthstones,
       genders,
       metals,
     },

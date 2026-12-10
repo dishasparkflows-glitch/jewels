@@ -94,6 +94,21 @@ const bannerSchema = new mongoose.Schema(
         trim: true,
       },
     },
+    type: {
+      type: String,
+      enum: [
+        'herobanner',
+        'collectionbanner',
+        'categorybanner',
+        'offerbanner',
+        'customizebanner',
+        'websitebanner',
+        'mobileappbanner',
+        'bookappointbanner',
+      ],
+      default: 'herobanner',
+      required: [true, 'Please specify the banner type'],
+    },
     display: {
       _id: false,
       categoryId: {
@@ -108,21 +123,6 @@ const bannerSchema = new mongoose.Schema(
         }],
         default: undefined,
       },
-      type: {
-        type: String,
-        enum: [
-          'herobanner',
-          'collectionbanner',
-          'categorybanner',
-          'offerbanner',
-          'customizebanner',
-          'websitebanner',
-          'mobileappbanner',
-          'bookappointbanner',
-        ],
-        default: 'herobanner',
-        required: [true, 'Please specify the banner type'],
-      },
       platform: {
         type: String,
         enum: ['web', 'mobile', 'common'],
@@ -133,14 +133,6 @@ const bannerSchema = new mongoose.Schema(
         type: Number,
         default: 0,
       },
-    },
-    appStoreUrl: {
-      type: String,
-      trim: true,
-    },
-    googlePlayUrl: {
-      type: String,
-      trim: true,
     },
     image: {
       _id: false,
@@ -207,6 +199,7 @@ const bannerSchema = new mongoose.Schema(
       type: [{
         _id: { type: mongoose.Schema.Types.ObjectId, default: () => new mongoose.Types.ObjectId() },
         categoryId: { type: mongoose.Schema.Types.ObjectId, ref: 'Category' },
+        title: { type: String, trim: true, default: '' },
         url: { type: String, required: true },
         key: { type: String },
         order: { type: Number, default: 0 },
@@ -232,7 +225,7 @@ const bannerSchema = new mongoose.Schema(
   }
 );
 
-bannerSchema.index({ 'display.type': 1, status: 1 });
+bannerSchema.index({ type: 1, status: 1 });
 bannerSchema.index({ 'display.categoryId': 1, status: 1 });
 bannerSchema.index({ 'display.order': 1 });
 

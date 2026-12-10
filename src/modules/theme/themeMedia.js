@@ -123,14 +123,15 @@ async function resolve(config) {
       if (!ids.length) return;
 
       const items = await Model.find({ _id: { $in: ids } })
-        .select('name content.title display.type display.platform')
+        .select('name content.title type display.type display.platform')
         .lean();
 
       items.forEach((item) => {
+        const typeLabel = module === 'banner' ? (item.type || module) : (item.display?.type || module);
         const label =
           item.name ||
           item.content?.title ||
-          `${item.display?.type || module} · ${item.display?.platform || ''}`;
+          `${typeLabel} · ${item.display?.platform || ''}`;
         records.set(`${module}:${item._id}`, label);
       });
     })

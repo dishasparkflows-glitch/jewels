@@ -7,14 +7,6 @@ const Setting = require('../setting/setting.model');
 const TIMEZONE = 'Asia/Kolkata';
 
 class ThemeService {
-  async validateConfig() {
-    return;
-  }
-
-  async writeHistory() {
-    return null;
-  }
-
   // ------------------------------- create website theme ----------------------------
   async create(data, actorId) {
     if (!data.name?.trim()) throw new ApiError(400, 'Theme name is required.');

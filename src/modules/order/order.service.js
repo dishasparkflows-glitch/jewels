@@ -592,20 +592,6 @@ class OrderService {
     order.orderTimeline.cancelled.by = user?._id || user?.id || null;
 
     await order.save();
-
-    // When an order is accepted, mark any ornate items Out of Stock and promote next highest-price primary in their groups
-    if (
-      ['processing', 'accepted'].includes(normalizedStatus) &&
-      !['processing', 'accepted', 'shipped', 'out_for_delivery', 'delivered'].includes(previousStatus)
-    ) {
-      const itemProductIds = (order.items || [])
-        .map((it) => it?.refId?._id || it?.refId)
-        .filter(Boolean);
-      if (itemProductIds.length > 0) {
-        await productGroupService.markOrnateProductsSoldAndRefreshGroups(itemProductIds, adminId);
-      }
-    }
-
     return order;
   }
 

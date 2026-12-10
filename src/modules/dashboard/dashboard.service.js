@@ -115,7 +115,7 @@ class DashboardService {
         _id: { $nin: existingIds },
       })
         .select('basicInfo pricing colorImages ornate.ornateImages')
-        .sort({ 'meta.createdAt': -1, createdAt: -1 })
+        .sort({ 'meta.createdAt': -1 })
         .limit(remaining)
         .lean();
 
@@ -147,7 +147,7 @@ class DashboardService {
    */
   async getRecentOrders(limit = 5) {
     const orders = await Order.find({ 'meta.deletedAt': null })
-      .sort({ 'meta.createdAt': -1, createdAt: -1 })
+      .sort({ 'meta.createdAt': -1 })
       .limit(limit)
       .lean();
 
@@ -167,7 +167,7 @@ class DashboardService {
         amount: order.pricing?.total ?? 0,
         formattedAmount: `₹${Number(order.pricing?.total ?? 0).toLocaleString('en-IN')}`,
         status: order.orderStatus || 'pending',
-        createdAt: order.meta?.createdAt || order.createdAt,
+        createdAt: order.meta?.createdAt,
       };
     });
   }

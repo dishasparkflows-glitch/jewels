@@ -57,7 +57,7 @@ class BannerService {
       { $match: filter },
       {
         $group: {
-          _id: { $toLower: { $ifNull: ['$display.type', 'websitebanner'] } },
+          _id: { $toLower: { $ifNull: ['$type', 'websitebanner'] } },
           count: { $sum: 1 },
         },
       },
@@ -105,7 +105,7 @@ class BannerService {
       andConditions.push({
         $nor: [
           {
-            'display.type': 'offerbanner',
+            type: 'offerbanner',
             endDate: { $ne: null, $exists: true, $lt: now },
           },
         ],
@@ -114,7 +114,7 @@ class BannerService {
 
     // 2. Filter by banner type
     if (queryParams.type) {
-      andConditions.push({ 'display.type': queryParams.type });
+      andConditions.push({ type: queryParams.type });
 
       if (queryParams.type === 'offerbanner' && queryParams.status === 'active') {
         andConditions.push({
@@ -189,9 +189,9 @@ class BannerService {
     const targetType = queryParams.type || queryParams.module;
     if (targetType && targetType !== 'all') {
       if (targetType === 'category' || targetType === 'categorybanner') {
-        filter['display.type'] = { $in: ['category', 'categorybanner'] };
+        filter.type = { $in: ['category', 'categorybanner'] };
       } else {
-        filter['display.type'] = targetType;
+        filter.type = targetType;
       }
     }
 
@@ -202,13 +202,13 @@ class BannerService {
     if (queryParams.platform) {
       filter.$or = [
         { 'display.platform': { $in: [queryParams.platform, 'common', null] } },
-        { 'display.type': 'mobileappbanner' },
+        { type: 'mobileappbanner' },
       ];
     }
 
     const items = await Banner.find(filter)
       .select(
-        '_id content.title display.type display.platform display.order display.categoryId appStoreUrl googlePlayUrl image.url image.mediaType mobileImage.url mobileImage.mediaType collectionLayout collectionLayoutConfig collectionImages._id collectionImages.categoryId collectionImages.url collectionImages.order status'
+        '_id content.title type display.platform display.order display.categoryId image.url image.mediaType mobileImage.url mobileImage.mediaType collectionLayout collectionLayoutConfig collectionImages._id collectionImages.categoryId collectionImages.title collectionImages.url collectionImages.order status'
       )
       .populate('display.categoryId', 'name slug')
       .populate('collectionImages.categoryId', 'name slug')
@@ -233,7 +233,7 @@ class BannerService {
 
     const baseOfferConds = [
       { status: 'active' },
-      { 'display.type': 'offerbanner' },
+      { type: 'offerbanner' },
       platformCondition,
       { $or: [{ endDate: null }, { endDate: { $exists: false } }, { endDate: { $gte: now } }] },
       { $or: [{ startDate: null }, { startDate: { $exists: false } }, { startDate: { $lte: now } }] },
@@ -265,7 +265,7 @@ class BannerService {
       const categoryBanner = await Banner.findOne({
         $and: [
           { status: 'active' },
-          { 'display.type': 'categorybanner' },
+          { type: 'categorybanner' },
           platformCondition,
           { 'display.categoryId': resolvedCatId },
         ],
@@ -362,12 +362,12 @@ class BannerService {
   async autoDeleteExpiredOffers() {
     const now = new Date();
     const filter = {
-      'display.type': 'offerbanner',
+      type: 'offerbanner',
       endDate: { $ne: null, $exists: true, $lt: now },
     };
 
     const expiredOffers = await Banner.find(filter)
-      .select('_id content.title display.type endDate')
+      .select('_id content.title type endDate')
       .lean();
 
     if (!expiredOffers || expiredOffers.length === 0) {

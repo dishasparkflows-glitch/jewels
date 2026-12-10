@@ -66,8 +66,6 @@ const STOREFRONT_LIST_SELECT_FIELDS = [
   'pricing.salePrice',
   'pricing.mrp',
   'pricing.rate',
-  'pricing.minPrice',
-  'pricing.maxPrice',
   'price',
   'rate',
   'carat',
@@ -87,11 +85,8 @@ const STOREFRONT_LIST_SELECT_FIELDS = [
   'images',
   'image',
   'ornate.ornateImages',
-  'ornate.firstPhoto',
   'ornate.tagNo',
   'variants.price',
-  'variants.salePrice',
-  'variants.pricing',
   'variants.metalPurityId',
   'variants.metalColorId',
   'variants.diamondTypeId',
@@ -136,15 +131,12 @@ const ADMIN_LIST_SELECT_FIELDS = [
   'colorId',
   'clarityId',
   'specifications.metalWeight',
-  'specifications.metalDetails.grossWeight',
   'stockStatus',
   'demoMetrics.soldCount',
   'demoMetrics.reviewCount',
   'demoMetrics.rating',
   'visibility.web',
   'visibility.app',
-  'inweb',
-  'inapp',
   'status',
   'productType',
   'isOrnate',
@@ -153,12 +145,9 @@ const ADMIN_LIST_SELECT_FIELDS = [
   'images',
   'image',
   'ornate.tagNo',
-  'ornate.grossWt',
-  'ornate.firstPhoto',
   'ornate.ornateImages',
   'categoryIds',
   'meta.createdAt',
-  'createdAt',
 ].join(' ');
 
 class ProductService {
@@ -212,9 +201,9 @@ class ProductService {
     };
 
     if (data.image?.url && (!Array.isArray(data.images) || data.images.length === 0)) {
-      data.images = [{ url: data.image.url, publicId: data.image.publicId || '' }];
+      data.images = [{ url: data.image.url, key: data.image.key || '' }];
     } else if (Array.isArray(data.images) && data.images[0]?.url && !data.image?.url) {
-      data.image = { url: data.images[0].url, publicId: data.images[0].publicId || '' };
+      data.image = { url: data.images[0].url, key: data.images[0].key || '' };
     }
 
     if (!existing && (!Array.isArray(data.categoryIds) || data.categoryIds.length === 0)) {
@@ -645,8 +634,9 @@ class ProductService {
       queryParams.includeFacets === 'true' ? buildShopForFacets(facetFilter) : Promise.resolve(undefined);
 
     const listPopulateOptions = [
-      { path: 'metalColorIds colorImages.metalColorId', select: 'name colorCode colorCodeEnd code hex' },
-      { path: 'typeId shapeId colorId clarityId', select: 'name code image.url', strictPopulate: false },
+      { path: 'metalColorIds colorImages.metalColorId', select: 'name colorCode colorCodeEnd' },
+      { path: 'typeId shapeId', select: 'name image.url' },
+      { path: 'colorId clarityId', select: 'name' },
     ];
     const priceSort = { 'price-low': 1, 'price-high': -1, price_asc: 1, price_desc: -1 }[queryParams.sort];
     const fallbackSortMap = {
@@ -723,7 +713,8 @@ class ProductService {
       Product.find(filter)
         .select(ADMIN_LIST_SELECT_FIELDS)
         .populate('categoryIds', 'name slug type')
-        .populate('typeId shapeId colorId clarityId', 'name code image.url')
+        .populate('typeId shapeId', 'name image.url')
+        .populate('colorId clarityId', 'name')
         .sort({ productType: 1, 'meta.createdAt': -1, _id: -1 })
         .skip(skip)
         .limit(limit)
@@ -780,17 +771,33 @@ class ProductService {
       filter.$or = [{ 'ornate.metalName': reg }, { productType: reg }];
     }
 
+    let groupMetaByRepId = new Map();
+    try {
+      const grouped = await buildGroupListingCondition({
+        categoryParam: queryParams.category || null,
+        categoryFilter: filter.categoryIds || null,
+      });
+      groupMetaByRepId = grouped.groupMetaByRepId;
+      filter.$and = [...(filter.$and || []), grouped.condition];
+      if (queryParams.category) delete filter.categoryIds;
+    } catch (err) {
+      console.error('Error querying grouped products in getHomeProducts:', err);
+    }
+
     const [items, wishlistedSet] = await Promise.all([
       Product.find(filter)
         .select(CARD_SELECT_FIELDS)
-        .populate('metalColorIds colorImages.metalColorId', 'name code colorCode colorCodeEnd')
+        .populate('metalColorIds colorImages.metalColorId', 'name colorCode colorCodeEnd')
         .sort({ 'meta.createdAt': -1, _id: -1 })
         .limit(limit)
         .lean(),
       this._getWishlistSet(userId),
     ]);
 
-    const formatted = this._applyWishlistFlag(items.map(formatHomeProduct), wishlistedSet);
+    const enrichedItems = (items || []).map((rawItem) =>
+      withColorStatuses(enrichProductWithGroupMeta(rawItem, groupMetaByRepId))
+    );
+    const formatted = this._applyWishlistFlag(enrichedItems.map(formatHomeProduct), wishlistedSet);
 
     const gold = [];
     const silver = [];
@@ -860,7 +867,7 @@ class ProductService {
         ...this._buildVisibilityCondition(queryParams),
       })
         .select(CARD_SELECT_FIELDS)
-        .populate('metalColorIds colorImages.metalColorId', 'name code colorCode colorCodeEnd')
+        .populate('metalColorIds colorImages.metalColorId', 'name colorCode colorCodeEnd')
         .lean();
 
       products.forEach((raw) => {
@@ -915,23 +922,39 @@ class ProductService {
     const limit = Math.min(Math.max(1, Number(queryParams.limit) || 12), 24);
     if (categoryIds.length === 0) return { items: [], total: 0 };
 
+    const similarFilter = {
+      _id: { $ne: product._id },
+      'meta.deletedAt': null,
+      status: 'approved',
+      ...this._buildVisibilityCondition(queryParams),
+    };
+
+    let groupMetaByRepId = new Map();
+    try {
+      const grouped = await buildGroupListingCondition({
+        categoryFilter: { $in: categoryIds },
+      });
+      groupMetaByRepId = grouped.groupMetaByRepId;
+      similarFilter.$and = [grouped.condition];
+    } catch (err) {
+      console.error('Error querying grouped products in getSimilarProducts:', err);
+      similarFilter.categoryIds = { $in: categoryIds };
+    }
+
     const [rawItems, wishlistedSet] = await Promise.all([
-      Product.find({
-        _id: { $ne: product._id },
-        'meta.deletedAt': null,
-        status: 'approved',
-        categoryIds: { $in: categoryIds },
-      })
+      Product.find(similarFilter)
         .select('_id basicInfo.title basicInfo.slug pricing price rate carat typeId shapeId colorId clarityId productType isOrnate colorImages metalColorIds variants ornate image images')
-        .populate({ path: 'colorImages.metalColorId', select: 'name colorCode colorCodeEnd', strictPopulate: false })
-        .populate({ path: 'metalColorIds', select: 'name colorCode colorCodeEnd', strictPopulate: false })
-        .populate({ path: 'typeId shapeId colorId clarityId', select: 'name code image.url', strictPopulate: false })
+        .populate({ path: 'colorImages.metalColorId', select: 'name colorCode colorCodeEnd' })
+        .populate({ path: 'metalColorIds', select: 'name colorCode colorCodeEnd' })
+        .populate({ path: 'typeId shapeId', select: 'name image.url' })
+        .populate({ path: 'colorId clarityId', select: 'name' })
         .limit(limit)
         .lean(),
       this._getWishlistSet(userId),
     ]);
 
     const items = rawItems
+      .map((rawItem) => withColorStatuses(enrichProductWithGroupMeta(rawItem, groupMetaByRepId)))
       .map(formatStorefrontProduct)
       .filter((item) => item && (item.images?.length > 0 || item.image))
       .slice(0, limit)
@@ -963,6 +986,15 @@ class ProductService {
       ...(excludedIds.length > 0 ? { _id: { $nin: excludedIds } } : {}),
     };
 
+    let groupMetaByRepId = new Map();
+    try {
+      const grouped = await buildGroupListingCondition();
+      groupMetaByRepId = grouped.groupMetaByRepId;
+      baseFilter.$and = [grouped.condition];
+    } catch (err) {
+      console.error('Error querying grouped products in getMostLiked:', err);
+    }
+
     const [currentProduct, wishlistedSet] = await Promise.all([
       hasValidProductId
         ? Product.findById(queryParams.productId).select('categoryIds').lean()
@@ -979,8 +1011,9 @@ class ProductService {
         categoryIds: { $in: categoryIds },
       })
         .select(STOREFRONT_LIST_SELECT_FIELDS)
-        .populate('metalColorIds colorImages.metalColorId', 'name colorCode colorCodeEnd code hex')
-        .populate('typeId shapeId colorId clarityId', 'name code image.url')
+        .populate('metalColorIds colorImages.metalColorId', 'name colorCode colorCodeEnd')
+        .populate('typeId shapeId', 'name image.url')
+        .populate('colorId clarityId', 'name')
         .sort({ 'demoMetrics.soldCount': -1, 'meta.createdAt': -1 })
         .limit(limit)
         .lean();
@@ -994,8 +1027,9 @@ class ProductService {
         ...(pickedIds.length > 0 ? { _id: { $nin: pickedIds } } : {}),
       })
         .select(STOREFRONT_LIST_SELECT_FIELDS)
-        .populate('metalColorIds colorImages.metalColorId', 'name colorCode colorCodeEnd code hex')
-        .populate('typeId shapeId colorId clarityId', 'name code image.url')
+        .populate('metalColorIds colorImages.metalColorId', 'name colorCode colorCodeEnd')
+        .populate('typeId shapeId', 'name image.url')
+        .populate('colorId clarityId', 'name')
         .sort({ 'demoMetrics.soldCount': -1, 'meta.createdAt': -1 })
         .limit(remaining)
         .lean();
@@ -1004,7 +1038,7 @@ class ProductService {
     }
 
     const formatted = rawItems
-      .map(withColorStatuses)
+      .map((rawItem) => withColorStatuses(enrichProductWithGroupMeta(rawItem, groupMetaByRepId)))
       .map(formatStorefrontProduct)
       .filter((item) => item && (item.images?.length > 0 || item.image));
     return this._applyWishlistFlag(formatted, wishlistedSet);
@@ -1067,7 +1101,7 @@ class ProductService {
     const [rawItems, total] = await Promise.all([
       Product.find(filter)
         .select('_id basicInfo categoryIds colorImages ornate pricing productType isOrnate specifications status images')
-        .populate({ path: 'categoryIds', select: 'name slug', strictPopulate: false })
+        .populate({ path: 'categoryIds', select: 'name slug' })
         .sort({ 'meta.createdAt': -1, _id: -1 })
         .skip(skip)
         .limit(limit)

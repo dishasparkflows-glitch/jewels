@@ -32,11 +32,6 @@ const happyClientSchema = new mongoose.Schema(
       default: 'active',
       index: true,
     },
-    meta: {
-      createdAt: { type: Date, default: Date.now },
-      updatedAt: { type: Date, default: Date.now },
-      deletedAt: { type: Date, default: null },
-    },
   },
   {
     versionKey: false,
@@ -44,11 +39,6 @@ const happyClientSchema = new mongoose.Schema(
   }
 );
 
-happyClientSchema.pre('save', function () {
-  this.meta.updatedAt = new Date();
-});
-
 happyClientSchema.index({ status: 1, order: 1, 'meta.createdAt': -1 });
-happyClientSchema.index({ 'meta.deletedAt': 1 });
 
 module.exports = mongoose.model('HappyClient', happyClientSchema, 'happy_clients');

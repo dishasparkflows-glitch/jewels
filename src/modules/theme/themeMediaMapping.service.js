@@ -15,13 +15,13 @@ const MODULES_CONFIG = {
     key: 'herobanner',
     label: 'Hero Banners',
     model: Banner,
-    filter: { 'display.type': 'herobanner' },
+    filter: { type: 'herobanner' },
   },
   collectionbanner: {
     key: 'collectionbanner',
     label: 'Collection Banners',
     model: Banner,
-    filter: { 'display.type': 'collectionbanner' },
+    filter: { type: 'collectionbanner' },
   },
   celebrate: {
     key: 'celebrate',
@@ -39,37 +39,37 @@ const MODULES_CONFIG = {
     key: 'offerbanner',
     label: 'Offer Banners',
     model: Banner,
-    filter: { 'display.type': 'offerbanner' },
+    filter: { type: 'offerbanner' },
   },
   mobileappbanner: {
     key: 'mobileappbanner',
     label: 'App Banners',
     model: Banner,
-    filter: { 'display.type': 'mobileappbanner' },
+    filter: { type: 'mobileappbanner' },
   },
   categorybanner: {
     key: 'categorybanner',
     label: 'Category Banners',
     model: Banner,
-    filter: { 'display.type': { $in: ['categorybanner', 'category'] } },
+    filter: { type: { $in: ['categorybanner', 'category'] } },
   },
   bookappointbanner: {
     key: 'bookappointbanner',
     label: 'Appointment Banners',
     model: Banner,
-    filter: { 'display.type': 'bookappointbanner' },
+    filter: { type: 'bookappointbanner' },
   },
   customizebanner: {
     key: 'customizebanner',
     label: 'Custom Banners',
     model: Banner,
-    filter: { 'display.type': 'customizebanner' },
+    filter: { type: 'customizebanner' },
   },
   websitebanner: {
     key: 'websitebanner',
     label: 'Other Banners',
     model: Banner,
-    filter: { 'display.type': 'websitebanner' },
+    filter: { type: 'websitebanner' },
   },
 };
 
@@ -78,7 +78,7 @@ function normalizeModule(rawModule) {
   const m = String(rawModule).toLowerCase().trim().replace(/[-_]/g, '');
   if (m === 'herobanner' || m === 'herobanners') return 'herobanner';
   if (m === 'collectionbanner' || m === 'collectionbanners' || m === 'collections') return 'collectionbanner';
-  if (m === 'celebrate' || m === 'celebrategifts' || m === 'featured' || m === 'gifts') return 'celebrate';
+  if (m === 'celebrate' || m === 'featured') return 'celebrate';
   if (m === 'categorybanner' || m === 'categorybanners') return 'categorybanner';
   if (m === 'category' || m === 'categories') return 'category';
   if (m === 'offerbanner' || m === 'offerbanners' || m === 'offers') return 'offerbanner';
@@ -203,7 +203,7 @@ class ThemeMediaMappingService {
       } else {
         // Banner
         const orderNum = (rec.display?.order ?? rec.order ?? 0) + 1;
-        const bannerType = rec.display?.type || normModule;
+        const bannerType = rec.type || normModule;
         const typeLabels = {
           herobanner: 'Homepage Hero Banner',
           collectionbanner: 'Collection Showcase Banner',
@@ -223,7 +223,7 @@ class ThemeMediaMappingService {
             : `Storefront Display Slide #${orderNum}`;
         originalDesktopImage = rec.image?.url || null;
         originalMobileImage = rec.mobileImage?.url || rec.image?.url || null;
-        targetLink = rec.link || rec.content?.link || rec.appStoreUrl || '';
+        targetLink = rec.link || rec.content?.link || '';
       }
 
       // Resolve tiles for collection banner
@@ -259,7 +259,10 @@ class ThemeMediaMappingService {
         ? tiles.some((t) => t.isMapped)
         : isMapped;
 
-      const effectiveType = rec.display?.type || rec.placement || normModule;
+      const effectiveType =
+        normModule === 'celebrate'
+          ? (rec.display?.type || rec.placement || normModule)
+          : (rec.type || normModule);
 
       return {
         ...rec,

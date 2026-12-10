@@ -10,7 +10,6 @@ class UserService {
     if (doc.auth?.password) {
       delete doc.auth.password;
     }
-    delete doc.password;
     return doc;
   }
 
@@ -40,7 +39,7 @@ class UserService {
 
     const [rawUsers, total] = await Promise.all([
       User.find(filter)
-        .select('-auth.password -password')
+        .select('-auth.password')
         .sort({ 'meta.createdAt': -1 })
         .skip(skip)
         .limit(limit),
@@ -53,7 +52,7 @@ class UserService {
 
   // ------------------------------- get one user ----------------------------
   async getById(id) {
-    const user = await User.findById(id).select('-auth.password -password');
+    const user = await User.findById(id).select('-auth.password');
     if (!user) throw new ApiError(404, 'User not found');
 
     const formattedUser = this.formatUser(user);
@@ -160,7 +159,6 @@ class UserService {
   // ------------------------------- update user ----------------------------
   async update(id, data) {
     // Prevent updating password through generic update method
-    delete data.password;
     if (data.auth) delete data.auth.password;
 
     if (data.auth?.email) {

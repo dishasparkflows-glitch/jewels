@@ -77,11 +77,6 @@ const whatsAppTemplateSchema = new mongoose.Schema(
       default: 'APPROVED',
       index: true,
     },
-    meta: {
-      createdAt: { type: Date, default: Date.now },
-      updatedAt: { type: Date, default: Date.now },
-      deletedAt: { type: Date, default: null },
-    },
   },
   {
     versionKey: false,
@@ -91,16 +86,5 @@ const whatsAppTemplateSchema = new mongoose.Schema(
 
 whatsAppTemplateSchema.index({ 'template.name': 1 });
 whatsAppTemplateSchema.index({ 'meta.createdAt': -1 });
-
-whatsAppTemplateSchema.pre('save', function (next) {
-  if (!this.meta) {
-    this.meta = {};
-  }
-  if (!this.meta.createdAt) {
-    this.meta.createdAt = new Date();
-  }
-  this.meta.updatedAt = new Date();
-  next();
-});
 
 module.exports = mongoose.model('WhatsAppTemplate', whatsAppTemplateSchema, 'whatsapp_templates');

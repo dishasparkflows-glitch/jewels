@@ -220,32 +220,37 @@ const orderSchema = new mongoose.Schema(
  * Generate formatted sequential order numbers: RJ/ORD-0001, RJ/ORD-0002, etc.
  */
 orderSchema.statics.generateOrderNumber = async function () {
-  const lastOrder = await this.findOne({
-    orderNumber: { $regex: /^RJ\/ORD-(\d+)/i },
-  })
-    .sort({ _id: -1 })
-    .select('orderNumber')
-    .lean();
+  const counters = this.db.collection('counters');
+  let res = await counters.findOneAndUpdate(
+    { _id: 'order_number' },
+    { $inc: { seq: 1 } },
+    { returnDocument: 'after' }
+  );
 
-  let nextSeq = 1;
-  if (lastOrder && lastOrder.orderNumber) {
-    const match = lastOrder.orderNumber.match(/^RJ\/ORD-(\d+)/i);
-    if (match) {
-      nextSeq = parseInt(match[1], 10) + 1;
-    }
-  } else {
-    // If no RJ/ORD- format exists yet, use existing orders count to continue sequence
-    const count = await this.countDocuments();
-    nextSeq = count + 1;
+  let nextSeq = res?.seq;
+  if (!nextSeq) {
+    const lastOrder = await this.findOne({ orderNumber: { $regex: /^RJ\/ORD-(\d+)/i } })
+      .sort({ _id: -1 })
+      .select('orderNumber')
+      .lean();
+    const match = lastOrder?.orderNumber?.match(/^RJ\/ORD-(\d+)/i);
+    const seedSeq = match ? parseInt(match[1], 10) : await this.countDocuments();
+
+    await counters.updateOne(
+      { _id: 'order_number' },
+      { $setOnInsert: { seq: seedSeq } },
+      { upsert: true }
+    );
+
+    res = await counters.findOneAndUpdate(
+      { _id: 'order_number' },
+      { $inc: { seq: 1 } },
+      { returnDocument: 'after' }
+    );
+    nextSeq = res.seq;
   }
 
-  let candidate = `RJ/ORD-${String(nextSeq).padStart(4, '0')}`;
-  while (await this.exists({ orderNumber: candidate })) {
-    nextSeq += 1;
-    candidate = `RJ/ORD-${String(nextSeq).padStart(4, '0')}`;
-  }
-
-  return candidate;
+  return `RJ/ORD-${String(nextSeq).padStart(4, '0')}`;
 };
 
 orderSchema.pre('validate', async function (next) {

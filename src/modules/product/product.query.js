@@ -303,7 +303,6 @@ async function resolveFeaturedFilter(featuredParam, hasCategoryParam = false) {
     const clean = String(featuredParam).toLowerCase().trim();
     featDoc = await Featured.findOne({
       $or: [
-        { slug: clean },
         { name: new RegExp(`^${escapeRegex(clean)}$`, 'i') },
         { name: new RegExp(`^${escapeRegex(clean.replace(/-/g, ' '))}$`, 'i') },
       ],
@@ -366,14 +365,11 @@ async function buildGroupListingCondition({
       'meta.deletedAt': null,
     }).distinct('_id');
 
-    groupFilter.$or = [
-      { categoryId: resolvedCatFilter },
-      { productIds: { $in: catProductIds } },
-    ];
+    groupFilter.productIds = { $in: catProductIds };
   }
 
   const activeGroups = await ProductGroup.find(groupFilter)
-    .select('_id groupCode groupName slug description productIds primaryProductId categoryId')
+    .select('_id groupCode groupName slug productIds primaryProductId')
     .lean();
 
   const repProductIds = [];
@@ -389,7 +385,6 @@ async function buildGroupListingCondition({
   }
 
   const allGroupedMemberIds = await ProductGroup.distinct('productIds', {
-    status: 'active',
     'meta.deletedAt': null,
   });
 
@@ -652,8 +647,6 @@ async function buildDynamicCatalogFilters(queryParams = {}) {
       andConditions.push({
         $or: [
           ...(stoneIds.length ? [{ gemstoneTypeIds: { $in: stoneIds } }] : []),
-          { gemstone: { $in: stoneNames } },
-          { 'specifications.gemstone': { $in: stoneNames } },
           { 'basicInfo.title': { $in: regexList } },
           { 'basicInfo.description': { $in: regexList } },
         ],
@@ -682,8 +675,6 @@ async function buildDynamicCatalogFilters(queryParams = {}) {
             { gemstoneShapeIds: { $in: shapeIds } },
             { 'centerDiamondRows.diamondShapeId': { $in: shapeIds } },
           ] : []),
-          { gemstoneShape: { $in: shapeNames } },
-          { 'specifications.gemstoneShape': { $in: shapeNames } },
           { 'basicInfo.title': { $in: regexList } },
           { 'basicInfo.description': { $in: regexList } },
         ],

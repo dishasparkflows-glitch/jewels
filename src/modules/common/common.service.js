@@ -30,11 +30,11 @@ const ORDER_MODEL_REGISTRY = [
     aliases: ['banner', 'banners'],
     loadModel: () => require('../banner/banner.model'),
     orderField: 'display.order',
-    allowedFilters: { displayType: 'display.type' },
+    allowedFilters: { displayType: 'type' },
   },
   {
     key: 'featured',
-    aliases: ['featured', 'featureds', 'celebrate', 'gifts', 'celebrate-gifts'],
+    aliases: ['featured', 'featureds'],
     loadModel: () => require('../featured/featured.model'),
     orderField: 'display.order',
     allowedFilters: { displayType: 'display.type' },

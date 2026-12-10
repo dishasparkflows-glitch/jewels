@@ -1,7 +1,7 @@
 const BaseLogisticsProvider = require('./base.logistics.provider');
 const productGroupService = require('../../productGroup/productGroup.service');
 const ApiError = require('../../../utils/ApiError');
-const { shiprocketRequest } = require('../../shiprocket/integrationToken.service');
+const { shiprocketRequest } = require('./shiprocketToken.service');
 const {
   SHIPROCKET,
 } = require('../../../config/constants');

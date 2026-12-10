@@ -165,7 +165,7 @@ class RazorpayService extends BasePaymentProvider {
       notes: {
         orderId: order._id.toString(),
         orderNumber: order.orderNumber,
-        userId: (order.userId || order.user) ? (order.userId || order.user).toString() : '',
+        userId: order.userId ? order.userId.toString() : '',
       },
     });
 

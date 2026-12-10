@@ -6,7 +6,6 @@ const { extractKey } = require('../../utils/media');
 const resolveMediaKey = (media, fallbackUrl = '') => {
   if (media && typeof media === 'object') {
     if (typeof media.key === 'string' && media.key.trim()) return media.key.trim();
-    if (typeof media.public_id === 'string' && media.public_id.trim()) return media.public_id.trim();
   }
   const url = fallbackUrl || (typeof media === 'string' ? media : media?.url) || '';
   return extractKey(url) || '';
@@ -64,20 +63,13 @@ const withColorStatuses = (product) => {
       const validImgs = (ci.images || [])
         .map((img) => (typeof img === 'string' ? img : img?.url))
         .filter((url) => url && typeof url === 'string' && !/\.(mp4|webm|mov)(?:[?#]|$)/i.test(url));
-      const firstPhoto =
-        validImgs[0] ||
-        (typeof ci.firstPhoto === 'string' ? ci.firstPhoto : '') ||
-        (typeof ci.firstImage === 'string' ? ci.firstImage : '') ||
-        (typeof ci.image === 'string' ? ci.image : '') ||
-        '';
+      const firstPhoto = validImgs[0] || '';
       const resolved = resolveMetalColorInfo(ci.metalColorId, product);
 
       const sanitizedImages = (ci.images || []).map(normalizeDisplayMediaItem).filter(Boolean);
 
-      const item = { ...ci };
-      delete item.metalColor;
       return {
-        ...item,
+        ...ci,
         images: sanitizedImages,
         status: item.status ?? 'active',
         metalColorId: resolved.name
@@ -88,7 +80,7 @@ const withColorStatuses = (product) => {
               colorCodeEnd: resolved.colorCodeEnd,
               hex: resolved.hex,
             }
-          : (item.metalColorId || null),
+          : (ci.metalColorId || null),
         firstPhoto,
       };
     });
@@ -351,7 +343,6 @@ const extractFirstAdminThumbnail = (p) => {
     const fromOrnate = pickFirst(p.ornate.ornateImages);
     if (fromOrnate) return fromOrnate;
   }
-  if (isNonVideoMediaUrl(p.ornate?.firstPhoto)) return p.ornate.firstPhoto.trim();
   const single = typeof p.image === 'string' ? p.image : p.image?.url;
   return isNonVideoMediaUrl(single) ? single.trim() : '';
 };
@@ -386,9 +377,6 @@ const formatAdminListProduct = (p) => {
     ...(p.clarityId ? { clarityId: p.clarityId } : {}),
     specifications: {
       ...(p.specifications?.metalWeight !== undefined ? { metalWeight: p.specifications.metalWeight } : {}),
-      ...(p.specifications?.metalDetails?.grossWeight !== undefined
-        ? { metalDetails: { grossWeight: p.specifications.metalDetails.grossWeight } }
-        : {}),
     },
     stockStatus: p.stockStatus || '',
     demoMetrics: {
@@ -397,8 +385,8 @@ const formatAdminListProduct = (p) => {
       ...(p.demoMetrics?.rating !== undefined ? { rating: p.demoMetrics.rating } : {}),
     },
     visibility: {
-      web: p.visibility?.web !== false && p.inweb !== false,
-      app: p.visibility?.app !== false && p.inapp !== false,
+      web: p.visibility?.web !== false,
+      app: p.visibility?.app !== false,
     },
     status: p.status || 'draft',
     productType: p.productType || '',
@@ -411,12 +399,11 @@ const formatAdminListProduct = (p) => {
     categoryNames: (Array.isArray(p.categoryIds) ? p.categoryIds : [])
       .map((c) => (typeof c === 'object' && c !== null ? c.name : ''))
       .filter(Boolean),
-    createdAt: p.meta?.createdAt || p.createdAt || null,
-    ...(p.ornate?.tagNo || p.ornate?.grossWt !== undefined
+    createdAt: p.meta?.createdAt || null,
+    ...(p.ornate?.tagNo
       ? {
           ornate: {
-            ...(p.ornate.tagNo ? { tagNo: p.ornate.tagNo } : {}),
-            ...(p.ornate.grossWt !== undefined ? { grossWt: p.ornate.grossWt } : {}),
+            tagNo: p.ornate.tagNo,
           },
         }
       : {}),
@@ -442,12 +429,7 @@ const extractMetalColors = (p) => {
       .map((img) => (typeof img === 'string' ? img : img?.url))
       .filter((url) => url && typeof url === 'string' && !/\.(mp4|webm|mov)(?:[?#]|$)/i.test(url));
 
-    const firstPhoto =
-      validImages[0] ||
-      (typeof row.firstPhoto === 'string' ? row.firstPhoto : '') ||
-      (typeof row.firstImage === 'string' ? row.firstImage : '') ||
-      (typeof row.image === 'string' ? row.image : '') ||
-      '';
+    const firstPhoto = validImages[0] || '';
 
     colorMap.set(key, {
       _id: resolved.id || undefined,
@@ -489,12 +471,7 @@ const extractMetalColors = (p) => {
           matchedImages = (row.images || [])
             .map((img) => (typeof img === 'string' ? img : img?.url))
             .filter((url) => url && typeof url === 'string' && !/\.(mp4|webm|mov)(?:[?#]|$)/i.test(url));
-          matchedPhoto =
-            matchedImages[0] ||
-            (typeof row.firstPhoto === 'string' ? row.firstPhoto : '') ||
-            (typeof row.firstImage === 'string' ? row.firstImage : '') ||
-            (typeof row.image === 'string' ? row.image : '') ||
-            '';
+          matchedPhoto = matchedImages[0] || '';
           break;
         }
       }
@@ -520,19 +497,13 @@ const formatColorImages = (colorImages, p = null) => {
   return colorImages
     .map((ci) => {
       if (!ci) return null;
-      const cObj = ci.metalColor || ci.metalColorId;
-      const resolved = resolveMetalColorInfo(cObj, p);
+      const resolved = resolveMetalColorInfo(ci.metalColorId, p);
 
       const validImages = (ci.images || [])
         .map((img) => (typeof img === 'string' ? img : img?.url))
         .filter((url) => url && typeof url === 'string' && !/\.(mp4|webm|mov)(?:[?#]|$)/i.test(url));
 
-      const firstPhoto =
-        validImages[0] ||
-        (typeof ci.firstPhoto === 'string' ? ci.firstPhoto : '') ||
-        (typeof ci.firstImage === 'string' ? ci.firstImage : '') ||
-        (typeof ci.image === 'string' ? ci.image : '') ||
-        '';
+      const firstPhoto = validImages[0] || '';
 
       return {
         status: ci.status || 'active',
@@ -583,10 +554,10 @@ const formatStorefrontProduct = (p) => {
   const isDiamond = pType === 'diamond';
   const mrp = isGold ? salePrice : Number(p.pricing?.mrp ?? p.pricing?.salePrice ?? p.price ?? 0);
 
-  let minPrice = Number(p.pricing?.minPrice || 0);
-  let maxPrice = Number(p.pricing?.maxPrice || 0);
+  let minPrice = 0;
+  let maxPrice = 0;
 
-  if ((!minPrice || !maxPrice || minPrice === maxPrice) && Array.isArray(p.variants) && p.variants.length > 0) {
+  if (Array.isArray(p.variants) && p.variants.length > 0) {
     const variantPrices = p.variants
       .map((v) => Number(v.price || 0))
       .filter((pr) => pr > 0);
@@ -699,9 +670,9 @@ const pickStorefrontVariant = (variants, selectedAttributes = {}) => {
 
   const matchesByCriteria = (includeOptionalDiamondMeta = true) =>
     variants.find((v) => {
-      if (selectedAttributes.metalPurity) {
-        const vPurity = v.metalPurity || '';
-        const vPurityId = String(v.metalPurityId || '');
+      if (selectedAttributes.metalPurity && v.metalPurityId) {
+        const vPurity = typeof v.metalPurityId === 'object' ? (v.metalPurityId?.name || '') : '';
+        const vPurityId = String(v.metalPurityId?._id || v.metalPurityId || '');
         const target = String(selectedAttributes.metalPurity);
         if (
           vPurityId !== target &&
@@ -712,9 +683,9 @@ const pickStorefrontVariant = (variants, selectedAttributes = {}) => {
         }
       }
 
-      if (selectedAttributes.metalColor && (v.metalColorId || v.metalColor)) {
-        const vColorName = typeof v.metalColor === 'object' ? (v.metalColor?.name || '') : (v.metalColor || '');
-        const vColorId = String(v.metalColorId || v.metalColor?._id || '');
+      if (selectedAttributes.metalColor && v.metalColorId) {
+        const vColorName = typeof v.metalColorId === 'object' ? (v.metalColorId?.name || '') : '';
+        const vColorId = String(v.metalColorId?._id || v.metalColorId || '');
         const target = String(selectedAttributes.metalColor);
         if (vColorId !== target && vColorName.toLowerCase() !== target.toLowerCase()) {
           return false;
@@ -730,43 +701,45 @@ const pickStorefrontVariant = (variants, selectedAttributes = {}) => {
         if (ct !== Number(selectedAttributes.caratWeight)) return false;
       }
 
-      if (selectedAttributes.diamondColor && (v.diamondColorId || v.diamondColor)) {
+      if (selectedAttributes.diamondColor && v.diamondColorId) {
         const target = String(selectedAttributes.diamondColor);
-        const vColId = String(v.diamondColorId || '');
-        const vCol = String(v.diamondColor || '');
+        const vColId = String(v.diamondColorId?._id || v.diamondColorId || '');
+        const vCol = typeof v.diamondColorId === 'object' ? (v.diamondColorId?.name || '') : '';
         if (vColId !== target && vCol.toLowerCase() !== target.toLowerCase()) {
           return false;
         }
       }
 
-      if (selectedAttributes.diamondClarity && (v.diamondClarityId || v.diamondClarity)) {
+      if (selectedAttributes.diamondClarity && v.diamondClarityId) {
         const target = String(selectedAttributes.diamondClarity);
-        const vClaId = String(v.diamondClarityId || '');
-        const vCla = String(v.diamondClarity || v.clarity || '');
+        const vClaId = String(v.diamondClarityId?._id || v.diamondClarityId || '');
+        const vCla = typeof v.diamondClarityId === 'object' ? (v.diamondClarityId?.name || '') : '';
         if (vClaId !== target && vCla.toLowerCase() !== target.toLowerCase()) {
           return false;
         }
       }
 
       if (selectedAttributes.diamondQuality) {
-        const q = [v.diamondColor || '', v.diamondClarity || ''].filter(Boolean).join(' · ');
+        const colName = typeof v.diamondColorId === 'object' ? (v.diamondColorId?.name || '') : '';
+        const claName = typeof v.diamondClarityId === 'object' ? (v.diamondClarityId?.name || '') : '';
+        const q = [colName, claName].filter(Boolean).join(' · ');
         if (q !== selectedAttributes.diamondQuality) return false;
       }
 
       if (includeOptionalDiamondMeta) {
-        if (selectedAttributes.diamondType && (v.diamondTypeId || v.diamondType)) {
+        if (selectedAttributes.diamondType && v.diamondTypeId) {
           const target = String(selectedAttributes.diamondType);
-          const vTypeId = String(v.diamondTypeId || '');
-          const vType = String(v.diamondType || '');
+          const vTypeId = String(v.diamondTypeId?._id || v.diamondTypeId || '');
+          const vType = typeof v.diamondTypeId === 'object' ? (v.diamondTypeId?.name || '') : '';
           if (vTypeId !== target && vType.toLowerCase() !== target.toLowerCase()) {
             return false;
           }
         }
 
-        if (selectedAttributes.diamondShape && (v.diamondShapeId || v.diamondShape)) {
+        if (selectedAttributes.diamondShape && v.diamondShapeId) {
           const target = String(selectedAttributes.diamondShape);
-          const vShapeId = String(v.diamondShapeId || '');
-          const vShape = String(v.diamondShape || '');
+          const vShapeId = String(v.diamondShapeId?._id || v.diamondShapeId || '');
+          const vShape = typeof v.diamondShapeId === 'object' ? (v.diamondShapeId?.name || '') : '';
           if (vShapeId !== target && vShape.toLowerCase() !== target.toLowerCase()) {
             return false;
           }
@@ -1104,10 +1077,10 @@ const formatStorefrontProductDetail = (p, options = {}) => {
   const isDiamond = pType === 'diamond';
   const mrp = isGold ? salePrice : Number(p.pricing?.mrp ?? p.pricing?.salePrice ?? p.price ?? 0);
 
-  let minPrice = Number(p.pricing?.minPrice || 0);
-  let maxPrice = Number(p.pricing?.maxPrice || 0);
+  let minPrice = 0;
+  let maxPrice = 0;
 
-  if ((!minPrice || !maxPrice || minPrice === maxPrice) && Array.isArray(p.variants) && p.variants.length > 0) {
+  if (Array.isArray(p.variants) && p.variants.length > 0) {
     const variantPrices = p.variants
       .map((v) => Number(v.price || 0))
       .filter((pr) => pr > 0);
@@ -1142,7 +1115,7 @@ const formatStorefrontProductDetail = (p, options = {}) => {
         ? {
             _id: ci.metalColorId._id ? String(ci.metalColorId._id) : undefined,
             name: ci.metalColorId.name || '',
-            colorCode: ci.metalColorId.colorCode || ci.metalColorId.hex || '',
+            colorCode: ci.metalColorId.colorCode || '',
             ...(ci.metalColorId.colorCodeEnd ? { colorCodeEnd: ci.metalColorId.colorCodeEnd } : {}),
           }
         : ci.metalColorId || null;
@@ -1358,7 +1331,6 @@ const formatStorefrontProductDetail = (p, options = {}) => {
       ...(p.pricing?.rate !== undefined || p.rate !== undefined ? { rate: Number(p.pricing?.rate ?? p.rate ?? 0) } : {}),
       ...(p.pricing?.baseLabourCharge !== undefined ? { baseLabourCharge: Number(p.pricing.baseLabourCharge) } : {}),
       ...(p.pricing?.certificateCharge !== undefined ? { certificateCharge: Number(p.pricing.certificateCharge) } : {}),
-      ...(p.pricing?.metalRate !== undefined ? { metalRate: Number(p.pricing.metalRate) } : {}),
       minPrice,
       maxPrice,
     },
@@ -1644,67 +1616,48 @@ const buildPriceRangeConditions = (queryParams, effectivePrice) => {
 // ------------------------------- get product populate options ----------------------------
 const getProductPopulateOptions = () => {
   return [
-    { path: 'categoryIds', select: 'name slug sizeChart sizingConfig', strictPopulate: false },
-    { path: 'sizeIds', select: 'name _id sizeType', strictPopulate: false },
-    { path: 'metalColorIds', select: 'name code colorCode colorCodeEnd', strictPopulate: false },
-    { path: 'metalPurityIds', select: 'name karat metalType', strictPopulate: false },
-    { path: 'gemstoneTypeIds', select: 'name slug colorCode colorCodeEnd image swatchImage', strictPopulate: false },
-    { path: 'gemstoneShapeIds', select: 'name code image iconSvg', strictPopulate: false },
-    { path: 'typeId', select: 'name code image', strictPopulate: false },
-    { path: 'shapeId', select: 'name code image', strictPopulate: false },
-    { path: 'colorId', select: 'name code', strictPopulate: false },
-    { path: 'clarityId', select: 'name code', strictPopulate: false },
-    { path: 'colorImages.metalColorId', select: 'name code colorCode colorCodeEnd', strictPopulate: false },
-    { path: 'variants.metalColorId', select: 'name code colorCode colorCodeEnd', strictPopulate: false },
-    { path: 'variants.metalPurityId', select: 'name karat metalType', strictPopulate: false },
-    { path: 'variants.diamondTypeId', select: 'name image', strictPopulate: false },
-    { path: 'variants.diamondShapeId', select: 'name image', strictPopulate: false },
-    { path: 'variants.diamondColorId', select: 'name', strictPopulate: false },
-    { path: 'variants.diamondClarityId', select: 'name', strictPopulate: false },
-    { path: 'centerDiamondRows.diamondTypeId', select: 'name _id image', strictPopulate: false },
-    { path: 'centerDiamondRows.diamondShapeId', select: 'name _id image', strictPopulate: false },
-    { path: 'centerDiamondRows.diamondColorId', select: 'name _id', strictPopulate: false },
-    { path: 'centerDiamondRows.diamondClarityId', select: 'name _id', strictPopulate: false },
-    { path: 'sideDiamondRows.diamondTypeId', select: 'name _id image', strictPopulate: false },
-    { path: 'sideDiamondRows.diamondShapeId', select: 'name _id image', strictPopulate: false },
-    { path: 'sideDiamondRows.diamondColorId', select: 'name _id', strictPopulate: false },
-    { path: 'sideDiamondRows.diamondClarityId', select: 'name _id', strictPopulate: false },
-    { path: 'colorStoneRows.diamondTypeId', select: 'name _id image', strictPopulate: false },
-    { path: 'colorStoneRows.diamondType', select: 'name _id image', strictPopulate: false },
-    { path: 'colorStoneRows.diamondShapeId', select: 'name _id image', strictPopulate: false },
-    { path: 'colorStoneRows.diamondShape', select: 'name _id image', strictPopulate: false },
-    { path: 'sideColorStoneRows.diamondTypeId', select: 'name _id image', strictPopulate: false },
-    { path: 'sideColorStoneRows.diamondType', select: 'name _id image', strictPopulate: false },
-    { path: 'sideColorStoneRows.diamondShapeId', select: 'name _id image', strictPopulate: false },
-    { path: 'sideColorStoneRows.diamondShape', select: 'name _id image', strictPopulate: false },
+    { path: 'categoryIds', select: 'name slug sizeChart sizingConfig' },
+    { path: 'sizeIds', select: 'name _id sizeType' },
+    { path: 'metalColorIds', select: 'name colorCode colorCodeEnd' },
+    { path: 'metalPurityIds', select: 'name karat metalType' },
+    { path: 'gemstoneTypeIds', select: 'name slug image swatchImage' },
+    { path: 'gemstoneShapeIds', select: 'name code image iconSvg' },
+    { path: 'typeId', select: 'name image' },
+    { path: 'shapeId', select: 'name image' },
+    { path: 'colorId', select: 'name' },
+    { path: 'clarityId', select: 'name' },
+    { path: 'colorImages.metalColorId', select: 'name colorCode colorCodeEnd' },
+    { path: 'variants.metalColorId', select: 'name colorCode colorCodeEnd' },
+    { path: 'variants.metalPurityId', select: 'name karat metalType' },
+    { path: 'variants.diamondTypeId', select: 'name image' },
+    { path: 'variants.diamondShapeId', select: 'name image' },
+    { path: 'variants.diamondColorId', select: 'name' },
+    { path: 'variants.diamondClarityId', select: 'name' },
+    { path: 'centerDiamondRows.diamondTypeId', select: 'name _id image' },
+    { path: 'centerDiamondRows.diamondShapeId', select: 'name _id image' },
+    { path: 'centerDiamondRows.diamondColorId', select: 'name _id' },
+    { path: 'centerDiamondRows.diamondClarityId', select: 'name _id' },
+    { path: 'sideDiamondRows.diamondTypeId', select: 'name _id image' },
+    { path: 'sideDiamondRows.diamondShapeId', select: 'name _id image' },
+    { path: 'sideDiamondRows.diamondColorId', select: 'name _id' },
+    { path: 'sideDiamondRows.diamondClarityId', select: 'name _id' },
+    { path: 'colorStoneRows.diamondTypeId', select: 'name _id image' },
+    { path: 'colorStoneRows.diamondShapeId', select: 'name _id image' },
+    { path: 'sideColorStoneRows.diamondTypeId', select: 'name _id image' },
+    { path: 'sideColorStoneRows.diamondShapeId', select: 'name _id image' },
   ];
 };
 
 // ------------------------------- format size chart ----------------------------
 const formatSizeChart = (chart, categoryName = '') => {
-  if (!chart) return null;
-  const rawUrl = typeof chart === 'object' ? chart.url : chart;
-  const rawKey = typeof chart === 'object' ? chart.key : '';
-  if (!rawUrl) return null;
-  const trimmed = String(rawUrl).trim();
-  if (!trimmed) return null;
-  const resolvedUrl =
-    trimmed.startsWith('http://') || trimmed.startsWith('https://') || trimmed.startsWith('/')
-      ? trimmed
-      : `/${trimmed}`;
-  const isPdf = /\.pdf($|\?)/i.test(resolvedUrl);
-
-  let key = rawKey;
-  if (!key && resolvedUrl) {
-    const match = resolvedUrl.match(/categories\/[^\s?#]+/);
-    if (match) key = match[0];
-  }
+  const url = String(chart?.url || '').trim();
+  if (!url) return null;
 
   return {
-    url: resolvedUrl,
-    key: key || '',
+    url,
+    key: chart.key || '',
     categoryName: categoryName || 'Jewelry',
-    isPdf,
+    isPdf: /\.pdf($|\?)/i.test(url),
   };
 };
 
@@ -1715,12 +1668,8 @@ const extractSizeChart = async (product) => {
   const categories = Array.isArray(product.categoryIds) ? product.categoryIds : [];
 
   for (const cat of categories) {
-    if (cat && typeof cat === 'object') {
-      const sc = cat.sizeChart;
-      const scUrl = typeof sc === 'object' ? sc?.url : sc;
-      if (scUrl) {
-        return formatSizeChart(sc, cat.name);
-      }
+    if (cat?.sizeChart?.url) {
+      return formatSizeChart(cat.sizeChart, cat.name);
     }
   }
 
@@ -1732,13 +1681,10 @@ const extractSizeChart = async (product) => {
   if (rawIds.length > 0) {
     const foundCat = await Category.findOne({
       _id: { $in: rawIds },
-      $or: [
-        { 'sizeChart.url': { $exists: true, $nin: ['', null] } },
-        { sizeChart: { $type: 'string', $nin: ['', null] } },
-      ],
+      'sizeChart.url': { $exists: true, $nin: ['', null] },
     }).select('name sizeChart').lean();
 
-    if (foundCat?.sizeChart) {
+    if (foundCat?.sizeChart?.url) {
       return formatSizeChart(foundCat.sizeChart, foundCat.name);
     }
   }
@@ -1878,11 +1824,11 @@ const resolveUpdateSlugs = (data, existing) => {
   const isOrnate = Boolean(data.isOrnate ?? existing.isOrnate);
   if (isOrnate) {
     const title = data.basicInfo?.title ?? existing.basicInfo?.title;
-    const barcode = data.ornate?.barcode ?? existing.ornate?.barcode ?? data.barcode ?? existing.barcode;
+    const barcode = data.ornate?.barcode ?? existing.ornate?.barcode;
     const existingSlug = existing.basicInfo?.slug;
     const titleChanged = data.basicInfo?.title && data.basicInfo.title !== existing.basicInfo?.title;
-    const incomingBarcode = data.ornate?.barcode ?? data.barcode;
-    const barcodeChanged = incomingBarcode && incomingBarcode !== (existing.ornate?.barcode ?? existing.barcode);
+    const incomingBarcode = data.ornate?.barcode;
+    const barcodeChanged = incomingBarcode && incomingBarcode !== existing.ornate?.barcode;
     const needsSlug = !existingSlug || titleChanged || barcodeChanged;
 
     if (title && needsSlug) {

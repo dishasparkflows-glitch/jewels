@@ -15,10 +15,6 @@ const ALLOWED_SYNC_FIELDS = {
   productSpecifications: { path: 'productSpecifications', label: 'Product Specifications' },
   descriptionSections: { path: 'descriptionSections', label: 'Description Sections' },
   demoMetrics: { path: 'demoMetrics', label: 'Social Proof & Urgency' },
-  // Compatibility aliases
-  title: { path: 'basicInfo.title', label: 'Title' },
-  salePrice: { path: 'pricing.salePrice', label: 'Sale Price' },
-  images: { path: 'colorImages', label: 'Color & Studio Images' },
 };
 
 const PROTECTED_FIELDS = [
@@ -165,10 +161,9 @@ class ProductGroupService {
     if (product.meta?.deletedAt) return false;
     const isSold =
       product.stockStatus === 'Sold' ||
-      product.stockStatus === 'Out of Stock' ||
-      product.status === 'sold';
+      product.stockStatus === 'Out of Stock';
     if (isSold) return false;
-    const isApproved = product.status === 'approved' || product.status === 'active';
+    const isApproved = product.status === 'approved';
     if (!isApproved) return false;
     if (product.visibility?.web === false) return false;
     return true;
@@ -179,7 +174,6 @@ class ProductGroupService {
     if (
       product.stockStatus === 'Sold' ||
       product.stockStatus === 'Out of Stock' ||
-      product.status === 'sold' ||
       (product.isOrnate && product.ornate?.stockQty === 0)
     ) {
       return false;
@@ -389,8 +383,6 @@ class ProductGroupService {
       const img = product.colorImages[0].images[0];
       return typeof img === 'string' ? img : img.url;
     }
-    if (product.media?.gallery?.[0]?.url) return product.media.gallery[0].url;
-    if (product.imageUrl) return product.imageUrl;
     return null;
   }
 
@@ -414,7 +406,7 @@ class ProductGroupService {
     if (statusParam === 'draft') {
       const draftProductIds = await Product.find({
         isOrnate: true,
-        status: { $in: ['draft', 'inactive'] },
+        status: 'draft',
         'meta.deletedAt': null,
       }).distinct('_id');
       return { productIds: { $in: draftProductIds } };
@@ -423,7 +415,7 @@ class ProductGroupService {
     if (statusParam === 'approved') {
       const approvedProductIds = await Product.find({
         isOrnate: true,
-        status: { $in: ['approved', 'active'] },
+        status: 'approved',
         stockStatus: { $nin: ['Sold', 'Out of Stock'] },
         'meta.deletedAt': null,
       }).distinct('_id');
@@ -433,10 +425,7 @@ class ProductGroupService {
     if (statusParam === 'sold') {
       const soldProductIds = await Product.find({
         isOrnate: true,
-        $or: [
-          { stockStatus: { $in: ['Sold', 'Out of Stock'] } },
-          { status: 'sold' },
-        ],
+        stockStatus: { $in: ['Sold', 'Out of Stock'] },
         'meta.deletedAt': null,
       }).distinct('_id');
       return { productIds: { $in: soldProductIds } };
@@ -458,7 +447,6 @@ class ProductGroupService {
       _id: { $in: productIds },
       'meta.deletedAt': null,
       stockStatus: { $nin: ['Sold', 'Out of Stock'] },
-      status: { $ne: 'sold' },
     };
 
     const result = await Product.updateMany(filter, {
@@ -544,10 +532,10 @@ class ProductGroupService {
     // 1. All Groups (all non-deleted groups across active & inactive/draft)
     const all = await ProductGroup.countDocuments(allGroupFilter);
 
-    // 2. Draft Groups: inactive groups or groups containing draft/inactive ornate products
+    // 2. Draft Groups: inactive groups or groups containing draft ornate products
     const draftProductIds = await Product.find({
       isOrnate: true,
-      status: { $in: ['draft', 'inactive'] },
+      status: 'draft',
       'meta.deletedAt': null,
     }).distinct('_id');
 
@@ -559,7 +547,7 @@ class ProductGroupService {
     // 3. Approved Groups: active groups containing approved ornate products (not sold)
     const approvedProductIds = await Product.find({
       isOrnate: true,
-      status: { $in: ['approved', 'active'] },
+      status: 'approved',
       stockStatus: { $nin: ['Sold', 'Out of Stock'] },
       'meta.deletedAt': null,
     }).distinct('_id');
@@ -573,10 +561,7 @@ class ProductGroupService {
     // 4. Sold Groups: groups containing sold / out-of-stock ornate products
     const soldProductIds = await Product.find({
       isOrnate: true,
-      $or: [
-        { stockStatus: { $in: ['Sold', 'Out of Stock'] } },
-        { status: 'sold' },
-      ],
+      stockStatus: { $in: ['Sold', 'Out of Stock'] },
       'meta.deletedAt': null,
     }).distinct('_id');
 
@@ -1392,11 +1377,10 @@ class ProductGroupService {
       throw new ApiError(400, 'No products found in this group to approve');
     }
 
-    // Filter where stockStatus is 'In Stock' and not sold/deleted
+    // Filter where stockStatus is 'In Stock' and not deleted
     const filter = {
       _id: { $in: targetIds },
       'meta.deletedAt': null,
-      status: { $ne: 'sold' },
       $or: [
         { stockStatus: 'In Stock' },
         { stockStatus: { $regex: /^in stock$/i } },
@@ -1460,7 +1444,6 @@ class ProductGroupService {
       _id: { $in: targetIds },
       'meta.deletedAt': null,
       stockStatus: { $nin: ['Sold', 'Out of Stock'] },
-      status: { $ne: 'sold' },
     };
 
     const updateResult = await Product.updateMany(filter, {
@@ -1478,7 +1461,7 @@ class ProductGroupService {
         _id: { $in: group.productIds || [] },
         'meta.deletedAt': null,
         stockStatus: { $nin: ['Sold', 'Out of Stock'] },
-        status: { $in: ['approved', 'active'] },
+        status: 'approved',
       });
       shouldDeactivateGroup = remainingApprovedCount === 0;
     }
@@ -1541,11 +1524,10 @@ class ProductGroupService {
       throw new ApiError(400, 'No products found in the selected groups to approve');
     }
 
-    // Filter where stockStatus is In Stock and not sold/deleted
+    // Filter where stockStatus is In Stock and not deleted
     const filter = {
       _id: { $in: allProductIds },
       'meta.deletedAt': null,
-      status: { $ne: 'sold' },
       $or: [
         { stockStatus: 'In Stock' },
         { stockStatus: { $regex: /^in stock$/i } },
@@ -1703,7 +1685,7 @@ class ProductGroupService {
         } else if (f === 'categoryIds') {
           beforeVal = target.categoryIds || [];
           afterVal = source.categoryIds || [];
-        } else if (f === 'colorImages' || f === 'images') {
+        } else if (f === 'colorImages') {
           beforeVal = target.colorImages || [];
           afterVal = source.colorImages || [];
         } else if (f === 'visibility') {
@@ -1718,12 +1700,6 @@ class ProductGroupService {
         } else if (f === 'demoMetrics') {
           beforeVal = target.demoMetrics || { soldCount: 0, reviewCount: 0, rating: 5 };
           afterVal = source.demoMetrics || { soldCount: 0, reviewCount: 0, rating: 5 };
-        } else if (f === 'title') {
-          beforeVal = target.basicInfo?.title || '';
-          afterVal = source.basicInfo?.title || '';
-        } else if (f === 'salePrice') {
-          beforeVal = target.pricing?.salePrice || 0;
-          afterVal = source.pricing?.salePrice || 0;
         }
 
         changes.push({
@@ -1736,7 +1712,7 @@ class ProductGroupService {
 
       return {
         _id: target._id,
-        title: target.basicInfo?.title || target.name || 'Unnamed Product',
+        title: target.basicInfo?.title || 'Unnamed Product',
         tag: target.ornate?.tagNo || '—',
         sku: target.basicInfo?.sku || '—',
         changes,
@@ -1806,7 +1782,7 @@ class ProductGroupService {
         updatePayload.seo = source.seo || {};
       } else if (f === 'categoryIds') {
         updatePayload.categoryIds = source.categoryIds || [];
-      } else if (f === 'colorImages' || f === 'images') {
+      } else if (f === 'colorImages') {
         updatePayload.colorImages = source.colorImages || [];
       } else if (f === 'visibility') {
         updatePayload.visibility = source.visibility || { web: true, app: true };
@@ -1820,10 +1796,6 @@ class ProductGroupService {
           reviewCount: Number(source.demoMetrics?.reviewCount || 0),
           rating: source.demoMetrics?.rating ?? 5,
         };
-      } else if (f === 'title') {
-        updatePayload['basicInfo.title'] = source.basicInfo?.title || '';
-      } else if (f === 'salePrice') {
-        updatePayload['pricing.salePrice'] = source.pricing?.salePrice || 0;
       }
     });
 

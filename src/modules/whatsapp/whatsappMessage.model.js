@@ -86,12 +86,13 @@ const whatsAppMessageSchema = new mongoose.Schema(
     failedAt: { type: Date },
   },
   {
+    timestamps: true,
     versionKey: false,
     collection: 'whatsapp_messages',
   }
 );
 
-whatsAppMessageSchema.index({ 'meta.createdAt': -1 });
+whatsAppMessageSchema.index({ createdAt: -1 });
 whatsAppMessageSchema.index({ provider: 1, to: 1, status: 1 });
 
 

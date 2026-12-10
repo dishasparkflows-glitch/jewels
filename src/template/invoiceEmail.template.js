@@ -17,11 +17,10 @@ function getInvoiceEmailHtml({ order, setting, invoiceUrl }) {
   const orderNumber = order?.orderNumber || 'RJ/ORD-0003';
   const customerName =
     order?.shippingAddress?.fullName ||
-    order?.user?.name ||
-    order?.customerName ||
+    [order?.customer?.firstName, order?.customer?.lastName].filter(Boolean).join(' ') ||
     'Valued Customer';
 
-  const totalAmount = order?.pricing?.total ?? order?.totalAmount ?? 0;
+  const totalAmount = order?.pricing?.total ?? 0;
   const totalFormatted = formatCurrency(totalAmount);
 
   const orderId = order?._id || order?.id || orderNumber;

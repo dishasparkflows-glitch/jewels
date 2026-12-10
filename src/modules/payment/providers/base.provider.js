@@ -49,7 +49,6 @@ class BasePaymentProvider {
     if (details.paymentMode) order.payment.paymentMode = details.paymentMode;
     if (details.paymentDetails) order.payment.paymentDetails = details.paymentDetails;
     order.payment.paidAt = new Date();
-    order.payment.paidAmount = payableAmount;
     if (order.pricing) {
       order.pricing.paidAmount = payableAmount;
     }
@@ -80,11 +79,10 @@ class BasePaymentProvider {
     }
 
     // Clear cart if this order belongs to a registered user
-    const orderUser = order.userId || order.user;
-    if (orderUser) {
+    if (order.userId) {
       try {
         await Cart.updateOne(
-          { $or: [{ user: orderUser }, { userId: orderUser }] },
+          { userId: order.userId },
           { $set: { items: [] } }
         );
       } catch (err) {

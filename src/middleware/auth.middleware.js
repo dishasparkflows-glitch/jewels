@@ -38,7 +38,7 @@ async function resolveUserFromHeader(req) {
   }
 
   const user = await User.findById(decoded.id)
-    .select('-auth.password -password')
+    .select('-auth.password')
     .lean();
   if (!user) {
     return { statusCode: 401, message: 'Invalid token. User not found.', user: null, decoded };

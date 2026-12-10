@@ -68,14 +68,6 @@ class SettingService {
       } catch (_) { }
     }
 
-      // Fallback hydration if legacy top-level bankDetails exists
-    if (setting.bankDetails && typeof setting.bankDetails === 'object') {
-      setting.businessDetails = {
-        ...setting.bankDetails,
-        ...(setting.businessDetails || {}),
-      };
-    }
-
     return setting;
   }
 
@@ -158,19 +150,6 @@ class SettingService {
       data.footerLinks = normalizeFooterLinksPayload(data.footerLinks);
     }
 
-    // Normalize any legacy bankDetails payloads into businessDetails
-    const incomingLegacyBank = data.bankDetails || data.businessDetails?.bankDetails;
-    if (incomingLegacyBank && typeof incomingLegacyBank === 'object') {
-      data.businessDetails = {
-        ...(data.businessDetails || {}),
-        ...(incomingLegacyBank.bankName !== undefined ? { bankName: incomingLegacyBank.bankName } : {}),
-        ...(incomingLegacyBank.bankAccountNumber !== undefined ? { bankAccountNumber: incomingLegacyBank.bankAccountNumber } : {}),
-        ...(incomingLegacyBank.ifscCode !== undefined ? { ifscCode: incomingLegacyBank.ifscCode } : {}),
-      };
-      delete data.bankDetails;
-      delete data.businessDetails.bankDetails;
-    }
-
     let settings = await Setting.findOne({ 'meta.deletedAt': null });
     if (!settings) {
       settings = await Setting.create({
@@ -204,45 +183,6 @@ class SettingService {
           delete data[field];
         }
       });
-
-      // Flat form field aliases for businessDetails (including monetary settlement bank fields)
-      if (
-        data.companyName !== undefined ||
-        data.emailAddress !== undefined ||
-        data.mobileNumber !== undefined ||
-        data.storeAddress !== undefined ||
-        data.gstCode !== undefined ||
-        data.panCode !== undefined ||
-        data.playStoreUrl !== undefined ||
-        data.appStoreUrl !== undefined ||
-        data.googleReviewUrl !== undefined ||
-        data.trustpilotReviewUrl !== undefined ||
-        data.manufacturer !== undefined ||
-        data.countryOfOrigin !== undefined ||
-        data.bankName !== undefined ||
-        data.bankAccountNumber !== undefined ||
-        data.ifscCode !== undefined
-      ) {
-        settings.businessDetails = {
-          ...(settings.businessDetails?.toObject ? settings.businessDetails.toObject() : (settings.businessDetails || {})),
-          ...(data.companyName !== undefined ? { companyName: data.companyName } : {}),
-          ...(data.emailAddress !== undefined ? { emailAddress: data.emailAddress } : {}),
-          ...(data.mobileNumber !== undefined ? { mobileNumber: data.mobileNumber } : {}),
-          ...(data.storeAddress !== undefined ? { storeAddress: data.storeAddress } : {}),
-          ...(data.gstCode !== undefined ? { gstCode: data.gstCode } : {}),
-          ...(data.panCode !== undefined ? { panCode: data.panCode } : {}),
-          ...(data.playStoreUrl !== undefined ? { playStoreUrl: data.playStoreUrl } : {}),
-          ...(data.appStoreUrl !== undefined ? { appStoreUrl: data.appStoreUrl } : {}),
-          ...(data.googleReviewUrl !== undefined ? { googleReviewUrl: data.googleReviewUrl } : {}),
-          ...(data.trustpilotReviewUrl !== undefined ? { trustpilotReviewUrl: data.trustpilotReviewUrl } : {}),
-          ...(data.manufacturer !== undefined ? { manufacturer: data.manufacturer } : {}),
-          ...(data.countryOfOrigin !== undefined ? { countryOfOrigin: data.countryOfOrigin } : {}),
-          ...(data.bankName !== undefined ? { bankName: data.bankName } : {}),
-          ...(data.bankAccountNumber !== undefined ? { bankAccountNumber: data.bankAccountNumber } : {}),
-          ...(data.ifscCode !== undefined ? { ifscCode: data.ifscCode } : {}),
-        };
-        settings.markModified('businessDetails');
-      }
 
       // Top-level fields (logoImage, mobileLogoImage, certificateImage, loginModalImage, trustBadges, paymentProvider, currentThemeId)
       Object.assign(settings, data);

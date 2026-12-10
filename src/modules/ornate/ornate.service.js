@@ -725,10 +725,7 @@ async function syncOrnateMetalRateChanges(userId = null) {
       const todaysSalesValue = Number(label.TodaysSalesValue) || 0;
       const totalSalesAmt = Number(label.TotalSalesAmt) || 0;
       const goldAmt = Number(label.GoldAmt) || 0;
-      const goldRate = Number(label.GoldRate) || 0;
-      const metalRate = Number(label.MetalRate) || 0;
       const labourAmt = Number(label.LabourAmt) || 0;
-      const gstAmt = Number(label.GSTAmt) || 0;
       const mrp = Number(label.MRP) || 0;
 
       const newSalePrice = todaysSalesValue || totalSalesAmt || goldAmt || mrp || 0;

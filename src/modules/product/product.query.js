@@ -12,7 +12,6 @@ const DiamondClarity = require('../diamondClarity/diamondClarity.model');
 const GemstoneType = require('../gemstoneType/gemstoneType.model');
 const GemstoneShape = require('../gemstoneShape/gemstoneShape.model');
 const { SHOP_FOR_OPTIONS } = require('./product.filters');
-const cloudflareR2 = require('../../utils/cloudflareR2');
 const { escapeRegex, parseCsvList } = require('../../utils/string');
 const {
   getProductPopulateOptions,
@@ -22,8 +21,7 @@ const {
 } = require('./product.utils');
 
 /**
- * Resolves a product by ObjectId, slug, sku, or ornate tagNo.
- * Supports fallback to stripped sequence slugs and product groups.
+ * Resolves a product by ObjectId, slug, sku, or ornate tagNo, or its ProductGroup.
  */
 async function resolveProductByCodeOrId(codeOrId, populateOptions = null) {
   const isObjectId = mongoose.Types.ObjectId.isValid(codeOrId);
@@ -36,7 +34,6 @@ async function resolveProductByCodeOrId(codeOrId, populateOptions = null) {
     return query.lean();
   };
 
-  // Prefer direct _id primary-key lookup when valid ObjectId, falling back to slug/sku/tag
   let product = isObjectId ? await findPopulated({ _id: codeOrId }) : null;
   if (!product) {
     product = await findPopulated({
@@ -48,13 +45,6 @@ async function resolveProductByCodeOrId(codeOrId, populateOptions = null) {
     });
   }
 
-  // Fallback 1: If not found and id ends with group sequence (e.g. -000030), try stripping the sequence
-  if (!product && typeof codeOrId === 'string' && /-\d{6}$/.test(codeOrId)) {
-    const strippedSlug = codeOrId.replace(/-\d{6}$/, '');
-    product = await findPopulated({ 'basicInfo.slug': strippedSlug });
-  }
-
-  // Fallback 2: Check ProductGroup by slug, groupCode, or _id
   if (!product) {
     const groupFilter = isObjectId
       ? { $or: [{ _id: codeOrId }, { slug: codeOrId }, { groupCode: codeOrId }], 'meta.deletedAt': null }
@@ -90,125 +80,13 @@ async function getWishlistSet(userId) {
 }
 
 /**
- * Fetches and caches media file sizes using Cloudflare R2 metadata
- */
-async function populateMediaSizes(product) {
-  if (!product) return;
-  let hasUpdates = false;
-
-  if (Array.isArray(product.colorImages)) {
-    for (const colorGroup of product.colorImages) {
-      if (Array.isArray(colorGroup.images)) {
-        await Promise.all(
-          colorGroup.images.map(async (img) => {
-            if ((!img.fileSize || !img.size) && (img.key || img.url)) {
-              try {
-                const meta = await cloudflareR2.getFileMetadata(img.key || img.url);
-                if (meta && meta.fileSize) {
-                  img.fileSize = meta.fileSize;
-                  img.size = meta.size;
-                  img.allowCompression = meta.allowCompression;
-                  hasUpdates = true;
-                }
-              } catch {
-                // ignore
-              }
-            } else if (img.fileSize && !img.size) {
-              const isKb = img.fileSize < 1024 * 1024;
-              img.size = isKb ? `${Math.round(img.fileSize / 1024)} KB` : `${(img.fileSize / (1024 * 1024)).toFixed(1)} MB`;
-              img.allowCompression = !isKb;
-            }
-          })
-        );
-      }
-    }
-  }
-
-  if (Array.isArray(product.ornate?.ornateImages)) {
-    await Promise.all(
-      product.ornate.ornateImages.map(async (img) => {
-        if ((!img.fileSize || !img.size) && (img.key || img.url)) {
-          try {
-            const meta = await cloudflareR2.getFileMetadata(img.key || img.url);
-            if (meta && meta.fileSize) {
-              img.fileSize = meta.fileSize;
-              img.size = meta.size;
-              img.allowCompression = meta.allowCompression;
-              hasUpdates = true;
-            }
-          } catch {
-            // ignore
-          }
-        }
-      })
-    );
-  }
-
-  if (hasUpdates && product._id) {
-    try {
-      await Product.updateOne(
-        { _id: product._id },
-        {
-          $set: {
-            ...(product.colorImages ? { colorImages: product.colorImages } : {}),
-            ...(product.ornate?.ornateImages ? { 'ornate.ornateImages': product.ornate.ornateImages } : {}),
-          },
-        }
-      );
-    } catch (err) {
-      console.warn('[ProductQuery] Failed to persist media sizes:', err.message);
-    }
-  }
-}
-
-/**
- * Builds administrative listing filters for product catalog management
- */
-function buildAdminFilter(queryParams) {
-  const filter = { 'meta.deletedAt': null };
-
-  if (queryParams.search) {
-    const searchConditions = buildProductSearchFilter(queryParams.search);
-    if (searchConditions) filter.$or = searchConditions;
-  }
-
-  const isOrnateSpecified = queryParams.isOrnate !== undefined && queryParams.isOrnate !== '';
-  if (queryParams.productType) {
-    const typeCondition = buildProductTypeFilter(queryParams.productType, isOrnateSpecified);
-    if (typeCondition) {
-      if (filter.$or) {
-        filter.$and = [{ $or: filter.$or }, typeCondition];
-        delete filter.$or;
-      } else {
-        Object.assign(filter, typeCondition);
-      }
-    }
-  }
-
-  if (isOrnateSpecified) {
-    filter.isOrnate = queryParams.isOrnate === 'true';
-  }
-
-  if (queryParams.category) {
-    filter.categoryIds = queryParams.category;
-  }
-
-  if (queryParams.status && queryParams.status !== 'all') {
-    filter.status = queryParams.status;
-  }
-
-  return filter;
-}
-
-/**
- * Shared base filter for product listing (search, productType, isOrnate, status)
+ * Shared base filter for product listing (search, productType, isOrnate, diamond refs, status)
  */
 function buildBaseListFilter(queryParams = {}) {
   const filter = { 'meta.deletedAt': null };
 
-  const searchParam = queryParams.search || queryParams.q;
-  if (searchParam) {
-    const searchConditions = buildProductSearchFilter(searchParam);
+  if (queryParams.search) {
+    const searchConditions = buildProductSearchFilter(queryParams.search);
     if (searchConditions) {
       filter.$and = [...(filter.$and || []), { $or: searchConditions }];
     }
@@ -247,13 +125,11 @@ function buildBaseListFilter(queryParams = {}) {
     }
   });
 
-  const resolvedStatus =
-    queryParams.status === 'active' ? 'approved' : queryParams.status;
   if (queryParams.view === 'storefront') {
     filter.status = 'approved';
-  } else if (resolvedStatus && resolvedStatus !== 'all') {
-    filter.status = resolvedStatus;
-  } else if (!resolvedStatus && !isOrnateSpecified) {
+  } else if (queryParams.status && queryParams.status !== 'all') {
+    filter.status = queryParams.status;
+  } else if (!queryParams.status && !isOrnateSpecified) {
     filter.status = 'approved';
   }
 
@@ -404,191 +280,38 @@ async function buildGroupListingCondition({
   return { groupMetaByRepId, condition };
 }
 
-const STONE_DIAMOND_TYPE_FIELDS = [
-  'typeId',
-  'variants.diamondTypeId',
-  'centerDiamondRows.diamondTypeId',
-  'sideDiamondRows.diamondTypeId',
-  'colorStoneRows.diamondTypeId',
-  'sideColorStoneRows.diamondTypeId',
-];
-
-async function buildDiamondOriginCondition(nameRegex) {
-  const typeIds = await DiamondType.find({
-    name: { $regex: nameRegex },
-    'meta.deletedAt': null,
-  }).distinct('_id');
-
-  return {
-    $or: [
-      ...STONE_DIAMOND_TYPE_FIELDS.map((field) => ({ [field]: { $in: typeIds } })),
-      { 'variants.combination': { $regex: nameRegex } },
-    ],
-  };
+function buildAttributeMatchCondition(ids, fields) {
+  if (!ids.length) return { _id: { $in: [] } };
+  if (fields.length === 1) return { [fields[0]]: { $in: ids } };
+  return { $or: fields.map((field) => ({ [field]: { $in: ids } })) };
 }
 
-async function buildDiamondFilterConditions(rawDiamondFilter) {
-  const activeFilters = [...new Set(parseCsvList(rawDiamondFilter))];
-  if (!activeFilters.length) return [];
+async function resolveMasterFilterByIdOrName(Model, inputs, rowFields, extraKey = null) {
+  if (!inputs.length) return null;
+  const objectIds = inputs
+    .filter((v) => mongoose.isValidObjectId(v))
+    .map((v) => new mongoose.Types.ObjectId(v));
+  const nonIds = inputs.filter((v) => !mongoose.isValidObjectId(v));
 
-  const typeConditions = [];
-  const colorstoneConditions = [];
-  const placementConditions = [];
-  const otherConditions = [];
-
-  for (const df of activeFilters) {
-    if (df === 'labgrown' || df === 'lab_grown') {
-      typeConditions.push(await buildDiamondOriginCondition(/lab\s*grown|lab/i));
-    } else if (df === 'natural') {
-      typeConditions.push(await buildDiamondOriginCondition(/natural/i));
-    } else if (df === 'colorstone' || df === 'colorStone') {
-      colorstoneConditions.push({
-        $or: [
-          { stoneConfigType: 'colorStone' },
-          { 'colorStoneRows.0': { $exists: true } },
-          { 'variants.colorStoneCost': { $gt: 0 } },
-          { 'variants.colorStoneWeight': { $gt: 0 } },
-          { 'sideColorStoneRows.0': { $exists: true } },
-          { 'variants.sideColorStoneCost': { $gt: 0 } },
-          { 'variants.sideColorStoneWeight': { $gt: 0 } },
-        ],
-      });
-    } else if (df === 'center_colorstone') {
-      colorstoneConditions.push({
-        $or: [
-          { stoneConfigType: 'colorStone' },
-          { 'colorStoneRows.0': { $exists: true } },
-          { 'variants.colorStoneCost': { $gt: 0 } },
-          { 'variants.colorStoneWeight': { $gt: 0 } },
-        ],
-      });
-    } else if (df === 'side_colorstone') {
-      colorstoneConditions.push({
-        $or: [
-          { sideStoneConfigType: { $in: ['sideColorStone', 'both'] } },
-          { 'sideColorStoneRows.0': { $exists: true } },
-          { 'variants.sideColorStoneCost': { $gt: 0 } },
-          { 'variants.sideColorStoneWeight': { $gt: 0 } },
-        ],
-      });
-    } else if (df === 'center') {
-      placementConditions.push({
-        $and: [
-          {
-            stoneConfigType: { $ne: 'colorStone' },
-            $or: [{ 'centerDiamondRows.0': { $exists: true } }, { 'variants.centerDiamondCost': { $gt: 0 } }],
-          },
-          {
-            $or: [
-              { sideStoneConfigType: { $ne: 'sideDiamond' } },
-              { 'sideDiamondRows.0': { $exists: false } },
-              { sideDiamondRows: { $size: 0 } },
-              { 'variants.sideDiamondCost': { $exists: false } },
-              { 'variants.sideDiamondCost': { $lte: 0 } },
-            ],
-          },
-        ],
-      });
-    } else if (df === 'side') {
-      placementConditions.push({
-        $and: [
-          {
-            sideStoneConfigType: { $ne: 'sideColorStone' },
-            $or: [
-              { 'sideDiamondRows.0': { $exists: true } },
-              { 'variants.sideDiamondCost': { $gt: 0 } },
-              { 'variants.sideDiamondWeight': { $gt: 0 } },
-            ],
-          },
-          {
-            $or: [
-              { stoneConfigType: { $ne: 'centerDiamond' } },
-              { 'centerDiamondRows.0': { $exists: false } },
-              { centerDiamondRows: { $size: 0 } },
-              { 'variants.centerDiamondCost': { $exists: false } },
-              { 'variants.centerDiamondCost': { $lte: 0 } },
-            ],
-          },
-        ],
-      });
-    } else if (df === 'both') {
-      placementConditions.push({
-        $and: [
-          {
-            stoneConfigType: { $ne: 'colorStone' },
-            $or: [{ 'centerDiamondRows.0': { $exists: true } }, { 'variants.centerDiamondCost': { $gt: 0 } }],
-          },
-          {
-            sideStoneConfigType: { $ne: 'sideColorStone' },
-            $or: [
-              { 'sideDiamondRows.0': { $exists: true } },
-              { 'variants.sideDiamondCost': { $gt: 0 } },
-              { 'variants.sideDiamondWeight': { $gt: 0 } },
-            ],
-          },
-        ],
-      });
-    } else if (df === 'plain' || df === 'no_stones') {
-      otherConditions.push({
-        $and: [
-          { $or: [{ 'centerDiamondRows.0': { $exists: false } }, { centerDiamondRows: { $size: 0 } }] },
-          { $or: [{ 'sideDiamondRows.0': { $exists: false } }, { sideDiamondRows: { $size: 0 } }] },
-          { $or: [{ 'colorStoneRows.0': { $exists: false } }, { colorStoneRows: { $size: 0 } }] },
-          { $or: [{ 'sideColorStoneRows.0': { $exists: false } }, { sideColorStoneRows: { $size: 0 } }] },
-          { $or: [{ 'variants.centerDiamondCost': { $exists: false } }, { 'variants.centerDiamondCost': { $lte: 0 } }] },
-          { $or: [{ 'variants.sideDiamondCost': { $exists: false } }, { 'variants.sideDiamondCost': { $lte: 0 } }] },
-          { $or: [{ 'variants.colorStoneCost': { $exists: false } }, { 'variants.colorStoneCost': { $lte: 0 } }] },
-          { $or: [{ 'variants.sideColorStoneCost': { $exists: false } }, { 'variants.sideColorStoneCost': { $lte: 0 } }] },
-        ],
-      });
-    } else {
-      const rawId = df.startsWith('type_') ? df.replace('type_', '') : df;
-      if (mongoose.Types.ObjectId.isValid(rawId)) {
-        const typeObjId = new mongoose.Types.ObjectId(rawId);
-        typeConditions.push({
-          $or: STONE_DIAMOND_TYPE_FIELDS.map((field) => ({ [field]: typeObjId })),
-        });
-      }
+  let resolvedIds = objectIds;
+  if (nonIds.length > 0) {
+    const orClauses = [{ name: { $in: nonIds.map((v) => new RegExp(`^${escapeRegex(v)}$`, 'i')) } }];
+    if (extraKey) {
+      orClauses.push({ [extraKey]: { $in: nonIds.map((v) => v.toLowerCase()) } });
     }
+    const extraIds = await Model.find({ $or: orClauses, 'meta.deletedAt': null }).distinct('_id');
+    resolvedIds = [...resolvedIds, ...extraIds];
   }
 
-  return [typeConditions, colorstoneConditions, placementConditions, otherConditions]
-    .filter((group) => group.length > 0)
-    .map((group) => (group.length > 1 ? { $or: group } : group[0]));
-}
-
-async function resolveMasterFilterByIdOrName(Model, inputs, rowFields) {
-  if (!inputs.length) return null;
-  const docs = await Model.find({
-    $or: [
-      { _id: { $in: inputs.filter((v) => mongoose.isValidObjectId(v)) } },
-      { name: { $in: inputs.map((v) => new RegExp(`^${escapeRegex(v)}$`, 'i')) } },
-    ],
-  }).distinct('_id');
-
-  const ids = docs.length ? docs : inputs.filter((v) => mongoose.isValidObjectId(v));
-  const regexList = inputs.map((v) => new RegExp(escapeRegex(v), 'i'));
-
-  return {
-    $or: [
-      ...(ids.length ? rowFields.map((field) => ({ [field]: { $in: ids } })) : []),
-      { 'basicInfo.title': { $in: regexList } },
-      { 'basicInfo.description': { $in: regexList } },
-    ],
-  };
+  return buildAttributeMatchCondition(resolvedIds, rowFields);
 }
 
 /**
- * Builds all dynamic attribute filters (diamondFilter, diamondType, clarity, gemstone,
- * gemstoneShape, carat, collection, metal, stockStatus/availability).
+ * Builds all dynamic attribute filters (diamondType, diamondShape, diamondColor,
+ * clarity, gemstone, gemstoneShape, carat, collection, metal, stockStatus).
  */
 async function buildDynamicCatalogFilters(queryParams = {}) {
   const andConditions = [];
-
-  const rawDiamondFilter = queryParams.diamondFilter || queryParams.filter?.diamondFilter;
-  if (rawDiamondFilter) {
-    andConditions.push(...(await buildDiamondFilterConditions(rawDiamondFilter)));
-  }
 
   if (queryParams.diamondType) {
     const cond = await resolveMasterFilterByIdOrName(
@@ -599,87 +322,51 @@ async function buildDynamicCatalogFilters(queryParams = {}) {
     if (cond) andConditions.push(cond);
   }
 
-  const clarityParam = queryParams.clarity || queryParams.diamondClarity;
-  if (clarityParam) {
+  if (queryParams.clarity) {
     const cond = await resolveMasterFilterByIdOrName(
       DiamondClarity,
-      parseCsvList(clarityParam),
+      parseCsvList(queryParams.clarity),
       ['clarityId', 'centerDiamondRows.diamondClarityId', 'sideDiamondRows.diamondClarityId', 'variants.diamondClarityId']
     );
     if (cond) andConditions.push(cond);
   }
 
-  const diamondShapeParam = queryParams.diamondShape || queryParams.shape;
-  if (diamondShapeParam) {
+  if (queryParams.diamondShape) {
     const cond = await resolveMasterFilterByIdOrName(
       DiamondShape,
-      parseCsvList(diamondShapeParam),
+      parseCsvList(queryParams.diamondShape),
       ['shapeId', 'centerDiamondRows.diamondShapeId', 'sideDiamondRows.diamondShapeId']
     );
     if (cond) andConditions.push(cond);
   }
 
-  const diamondColorParam = queryParams.diamondColor || queryParams.color;
-  if (diamondColorParam) {
+  if (queryParams.diamondColor) {
     const cond = await resolveMasterFilterByIdOrName(
       DiamondColor,
-      parseCsvList(diamondColorParam),
+      parseCsvList(queryParams.diamondColor),
       ['colorId', 'centerDiamondRows.diamondColorId', 'sideDiamondRows.diamondColorId', 'variants.diamondColorId']
     );
     if (cond) andConditions.push(cond);
   }
 
-  const gemstoneParam = queryParams.gemstone || queryParams.stone_names;
-  if (gemstoneParam) {
-    const gemstones = parseCsvList(gemstoneParam);
-    if (gemstones.length) {
-      const gtDocs = await GemstoneType.find({
-        $or: [
-          { _id: { $in: gemstones.filter((g) => mongoose.isValidObjectId(g)) } },
-          { slug: { $in: gemstones.map((g) => g.toLowerCase()) } },
-          { name: { $in: gemstones.map((g) => new RegExp(`^${escapeRegex(g)}$`, 'i')) } },
-        ],
-      }).lean();
-      const stoneIds = gtDocs.map((d) => d._id);
-      const stoneNames = gtDocs.length ? gtDocs.map((d) => d.name) : gemstones;
-      const regexList = stoneNames.map((n) => new RegExp(escapeRegex(n), 'i'));
-
-      andConditions.push({
-        $or: [
-          ...(stoneIds.length ? [{ gemstoneTypeIds: { $in: stoneIds } }] : []),
-          { 'basicInfo.title': { $in: regexList } },
-          { 'basicInfo.description': { $in: regexList } },
-        ],
-      });
-    }
+  if (queryParams.gemstone) {
+    const cond = await resolveMasterFilterByIdOrName(
+      GemstoneType,
+      parseCsvList(queryParams.gemstone),
+      ['gemstoneTypeIds'],
+      'slug'
+    );
+    if (cond) andConditions.push(cond);
   }
 
-  const gemstoneShapeParam = queryParams.gemstoneShape || queryParams.stone_shapes;
-  if (gemstoneShapeParam) {
-    const shapes = parseCsvList(gemstoneShapeParam);
-    if (shapes.length) {
-      const gsDocs = await GemstoneShape.find({
-        $or: [
-          { _id: { $in: shapes.filter((sh) => mongoose.isValidObjectId(sh)) } },
-          { code: { $in: shapes.map((sh) => sh.toLowerCase()) } },
-          { name: { $in: shapes.map((sh) => new RegExp(`^${escapeRegex(sh)}$`, 'i')) } },
-        ],
-      }).lean();
-      const shapeIds = gsDocs.map((d) => d._id);
-      const shapeNames = gsDocs.length ? gsDocs.map((d) => d.name) : shapes;
-      const regexList = shapeNames.map((sh) => new RegExp(escapeRegex(sh), 'i'));
-
-      andConditions.push({
-        $or: [
-          ...(shapeIds.length ? [
-            { gemstoneShapeIds: { $in: shapeIds } },
-            { 'centerDiamondRows.diamondShapeId': { $in: shapeIds } },
-          ] : []),
-          { 'basicInfo.title': { $in: regexList } },
-          { 'basicInfo.description': { $in: regexList } },
-        ],
-      });
-    }
+  if (queryParams.gemstoneShape) {
+    const cond = await resolveMasterFilterByIdOrName(
+      GemstoneShape,
+      parseCsvList(queryParams.gemstoneShape),
+      ['gemstoneShapeIds', 'centerDiamondRows.diamondShapeId'],
+      'code'
+    );
+    if (cond) andConditions.push(cond);
   }
 
   if (queryParams.carat) {
@@ -695,27 +382,8 @@ async function buildDynamicCatalogFilters(queryParams = {}) {
           { 'pricing.baseCarat': { $gte: num - 0.25, $lte: num + 0.25 } }
         );
       });
-      carats.forEach((c) => {
-        orBranches.push({ 'basicInfo.title': new RegExp(escapeRegex(c), 'i') });
-      });
-      if (orBranches.length) andConditions.push({ $or: orBranches });
+      andConditions.push(orBranches.length ? { $or: orBranches } : { _id: { $in: [] } });
     }
-  }
-
-  const minCarat = queryParams.minCarat !== undefined && queryParams.minCarat !== '' ? Number(queryParams.minCarat) : null;
-  const maxCarat = queryParams.maxCarat !== undefined && queryParams.maxCarat !== '' ? Number(queryParams.maxCarat) : null;
-  if ((minCarat !== null && !Number.isNaN(minCarat)) || (maxCarat !== null && !Number.isNaN(maxCarat))) {
-    const range = {};
-    if (minCarat !== null && !Number.isNaN(minCarat)) range.$gte = minCarat;
-    if (maxCarat !== null && !Number.isNaN(maxCarat)) range.$lte = maxCarat;
-    andConditions.push({
-      $or: [
-        { carat: range },
-        { 'pricing.baseCarat': range },
-        { 'centerDiamondRows.caratWeight': range },
-        { 'variants.caratWeight': range },
-      ],
-    });
   }
 
   if (queryParams.collection) {
@@ -726,21 +394,17 @@ async function buildDynamicCatalogFilters(queryParams = {}) {
           { _id: { $in: collectionVals.filter((v) => mongoose.isValidObjectId(v)) } },
           { name: { $in: collectionVals.map((v) => new RegExp(`^${escapeRegex(v)}$`, 'i')) } },
         ],
-      }).select('productIds categoryId name').lean();
+        'meta.deletedAt': null,
+      }).select('productIds categoryId').lean();
 
       const pIds = featuredItems.flatMap((f) => (f.productIds || []).map((id) => (id._id || id))).filter(Boolean);
       const catIds = featuredItems.map((f) => (f.categoryId?._id || f.categoryId)).filter(Boolean);
-      const regexList = collectionVals.map((v) => new RegExp(escapeRegex(v), 'i'));
 
-      andConditions.push({
-        $or: [
-          ...(pIds.length ? [{ _id: { $in: pIds } }] : []),
-          ...(pIds.length === 0 && catIds.length ? [{ categoryIds: { $in: catIds } }] : []),
-          { 'ornate.groupName': { $in: regexList } },
-          { 'ornate.customGroupName': { $in: regexList } },
-          { 'basicInfo.title': { $in: regexList } },
-        ],
-      });
+      const branches = [];
+      if (pIds.length) branches.push({ _id: { $in: pIds } });
+      else if (catIds.length) branches.push({ categoryIds: { $in: catIds } });
+
+      andConditions.push(branches.length ? (branches.length === 1 ? branches[0] : { $or: branches }) : { _id: { $in: [] } });
     }
   }
 
@@ -759,7 +423,6 @@ async function buildDynamicCatalogFilters(queryParams = {}) {
         } else if (/platinum/i.test(m)) {
           orBranches.push({ 'ornate.metalName': reg });
         }
-        orBranches.push({ 'basicInfo.title': reg });
       });
 
       try {
@@ -772,16 +435,15 @@ async function buildDynamicCatalogFilters(queryParams = {}) {
             { 'colorImages.metalColorId': { $in: matchingColors } }
           );
         }
-      } catch (_) {
+      } catch {
         // ignore optional MetalColor lookup errors
       }
-      if (orBranches.length) andConditions.push({ $or: orBranches });
+      andConditions.push(orBranches.length ? { $or: orBranches } : { _id: { $in: [] } });
     }
   }
 
-  const stockParam = queryParams.stockStatus || queryParams.availability;
-  if (stockParam) {
-    const statuses = parseCsvList(stockParam);
+  if (queryParams.stockStatus) {
+    const statuses = parseCsvList(queryParams.stockStatus);
     if (statuses.length) {
       const orBranches = [{ stockStatus: { $in: statuses } }];
       if (statuses.includes('In Stock')) {
@@ -823,8 +485,6 @@ async function buildShopForFacets(facetFilter) {
 module.exports = {
   resolveProductByCodeOrId,
   getWishlistSet,
-  populateMediaSizes,
-  buildAdminFilter,
   buildBaseListFilter,
   resolveCategoryFilter,
   resolveFeaturedFilter,

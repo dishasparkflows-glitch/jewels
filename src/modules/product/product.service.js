@@ -20,7 +20,6 @@ const {
 const {
   resolveProductByCodeOrId,
   getWishlistSet,
-  populateMediaSizes,
   buildBaseListFilter,
   resolveCategoryFilter,
   resolveFeaturedFilter,
@@ -154,10 +153,6 @@ class ProductService {
   // ------------------------------- thin delegations for external callers ----------------------------
   normalizeStoneConfig(data) {
     return normalizeStoneConfig(data);
-  }
-
-  async _populateMediaSizes(product) {
-    return populateMediaSizes(product);
   }
 
   async calculateCustomPrice(data) {
@@ -702,7 +697,7 @@ class ProductService {
     this.refreshCalculatedPrices({ background: true });
     const { page, limit, skip } = getPagination(queryParams);
     const filter = buildBaseListFilter(queryParams);
-    const countsFilter = buildBaseListFilter({ ...queryParams, search: undefined, q: undefined });
+    const countsFilter = buildBaseListFilter({ ...queryParams, search: undefined });
 
     if (queryParams.category && queryParams.category !== 'all') {
       const catFilter = await resolveCategoryFilter(queryParams.category);

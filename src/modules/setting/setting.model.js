@@ -387,11 +387,11 @@ const settingSchema = new mongoose.Schema(
         description: {
           type: String,
           default:
-            'At Ouros Jewels, We Offer Beautifully Crafted Fine Jewelry That Blends Timeless Elegance With Modern Sophistication. Each Piece Is Designed With Care To Mark Life\u2019s Special Occasions And Become Part Of Your Story.',
+            'At Jewels, We Offer Beautifully Crafted Fine Jewelry That Blends Timeless Elegance With Modern Sophistication. Each Piece Is Designed With Care To Mark Life\u2019s Special Occasions And Become Part Of Your Story.',
         },
         titleStyle: {
           _id: false,
-          fontFamily: { type: String, trim: true, default: 'adelia' },
+          fontFamily: { type: String, trim: true, default: 'Adelia' },
           fontSize: { type: Number, min: 12, max: 72, default: 28 },
           fontWeight: { type: String, enum: ['300', '400', '500', '600', '700'], default: '400' },
           fontStyle: { type: String, enum: ['normal', 'italic'], default: 'normal' },

@@ -168,29 +168,35 @@ class WhatsAppTemplateService {
     // ------------------------------- get whatsapp templates ----------------------------
   async getTemplates(queryParams = {}) {
     const { page, limit, skip } = getPagination(queryParams);
-    const filter = { 'meta.deletedAt': null };
+    const andClauses = [{ 'meta.deletedAt': null }];
 
     if (queryParams.category && queryParams.category !== 'All Categories') {
       const cat = queryParams.category.toUpperCase();
-      filter.$or = [
-        { 'template.category': cat },
-        { category: cat },
-      ];
+      andClauses.push({
+        $or: [
+          { 'template.category': cat },
+          { category: cat },
+        ],
+      });
     }
     if (queryParams.status && queryParams.status !== 'All Status') {
-      filter.status = queryParams.status;
+      andClauses.push({ status: queryParams.status });
     }
     if (queryParams.search) {
       const term = escapeRegex(queryParams.search.trim());
-      filter.$or = [
-        { 'template.name': new RegExp(term, 'i') },
-        { 'template.displayName': new RegExp(term, 'i') },
-        { 'template.body': new RegExp(term, 'i') },
-        { name: new RegExp(term, 'i') },
-        { displayName: new RegExp(term, 'i') },
-        { body: new RegExp(term, 'i') },
-      ];
+      andClauses.push({
+        $or: [
+          { 'template.name': new RegExp(term, 'i') },
+          { 'template.displayName': new RegExp(term, 'i') },
+          { 'template.body': new RegExp(term, 'i') },
+          { name: new RegExp(term, 'i') },
+          { displayName: new RegExp(term, 'i') },
+          { body: new RegExp(term, 'i') },
+        ],
+      });
     }
+
+    const filter = andClauses.length === 1 ? andClauses[0] : { $and: andClauses };
 
     const [items, total] = await Promise.all([
       WhatsAppTemplate.find(filter)

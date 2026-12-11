@@ -209,7 +209,7 @@ class ThemeMediaMappingService {
           collectionbanner: 'Collection Showcase Banner',
           offerbanner: 'Special Offer Banner',
           mobileappbanner: 'Mobile App Download Banner',
-          customizebanner: 'Custom / Bespoke Banner',
+          customizebanner: 'Customize Banner',
           websitebanner: 'Website General Banner',
           bookappointbanner: 'Book Appointment Banner',
         };

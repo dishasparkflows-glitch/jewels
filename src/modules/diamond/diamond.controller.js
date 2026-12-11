@@ -40,6 +40,13 @@ class DiamondController {
     ApiResponse.success(res, items, 'Diamond lookup list retrieved');
   });
 
+  // ------------------------------- get diamond masters (diamond-only combined api) ----------------------------
+
+  getDiamondMasters = catchAsync(async (req, res) => {
+    const masters = await diamondService.getDiamondMasters();
+    ApiResponse.success(res, masters, 'Diamond masters retrieved successfully');
+  });
+
   // ------------------------------- get diamond options & attributes (combined api) ----------------------------
 
   getDiamondOptions = catchAsync(async (req, res) => {

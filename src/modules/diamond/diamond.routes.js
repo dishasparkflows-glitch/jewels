@@ -6,6 +6,7 @@ const { ROLES } = require('../../config/constants');
 
 // Public or storefront endpoints
 router.post('/validate', diamondController.validate);
+router.get('/masters', diamondController.getDiamondMasters);
 router.get('/attributes', diamondController.getDiamondOptions);
 router.get('/lookup', diamondController.getLookup);
 router.get('/sku/:sku', diamondController.getBySku);

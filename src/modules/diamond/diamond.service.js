@@ -8,6 +8,8 @@ const DiamondType = require('../diamondType/diamondType.model');
 const DiamondSize = require('../diamondSize/diamondSize.model');
 const MetalColor = require('../metalColor/metalColor.model');
 const MetalPurity = require('../metalPurity/metalPurity.model');
+const GemstoneType = require('../gemstoneType/gemstoneType.model');
+const GemstoneShape = require('../gemstoneShape/gemstoneShape.model');
 const ApiError = require('../../utils/ApiError');
 const { getPagination, getPaginationMeta } = require('../../utils/pagination');
 const { parsePriceRangeTokens } = require('../product/product.utils');
@@ -416,39 +418,59 @@ class DiamondService {
     };
   }
 
-  // ------------------------------- get diamond options & attributes (combined lookup) ----------------------------
+  // ------------------------------- get diamond masters (diamond-only combined lookup) ----------------------------
 
-  async getDiamondOptions() {
+  async getDiamondMasters() {
     const filter = { 'meta.deletedAt': null, status: 'active' };
 
     const [
-      colors,
-      clarities,
-      shapes,
-      types,
-      sizes,
-      metalColors,
-      metalPurities,
+      diamondColors,
+      diamondClarities,
+      diamondShapes,
+      diamondTypes,
+      diamondSizes,
     ] = await Promise.all([
       DiamondColor.find(filter).sort({ name: 1 }).select('_id name image status').lean(),
       DiamondClarity.find(filter).sort({ name: 1 }).select('_id name image status').lean(),
       DiamondShape.find(filter).sort({ name: 1 }).select('_id name image icon status').lean(),
       DiamondType.find(filter).sort({ name: 1 }).select('_id name status').lean(),
       DiamondSize.find(filter).sort({ name: 1 }).select('_id name sizeFrom sizeTo status').lean(),
-      MetalColor.find(filter).sort({ name: 1 }).select('_id name colorCode colorCodeEnd status').lean(),
-      MetalPurity.find(filter).sort({ order: 1, karat: 1, name: 1 }).select('_id name metalType karat order purityPercent status').lean(),
     ]);
 
     return {
-      diamondColors: colors,
-      diamondClarities: clarities,
-      diamondCuts: [],
-      diamondShapes: shapes,
-      diamondTypes: types,
-      diamondSizes: sizes,
-      sieveSizes: [],
+      diamondColors,
+      diamondClarities,
+      diamondShapes,
+      diamondTypes,
+      diamondSizes,
+    };
+  }
+
+  // ------------------------------- get diamond options & attributes (combined lookup) ----------------------------
+
+  async getDiamondOptions() {
+    const filter = { 'meta.deletedAt': null, status: 'active' };
+
+    const [
+      diamondMasters,
       metalColors,
       metalPurities,
+      gemstoneTypes,
+      gemstoneShapes,
+    ] = await Promise.all([
+      this.getDiamondMasters(),
+      MetalColor.find(filter).sort({ name: 1 }).select('_id name colorCode colorCodeEnd status').lean(),
+      MetalPurity.find(filter).sort({ order: 1, karat: 1, name: 1 }).select('_id name metalType karat order purityPercent status').lean(),
+      GemstoneType.find(filter).sort({ order: 1, name: 1 }).select('_id name slug swatchImage image birthstoneMonth colorCode status').lean(),
+      GemstoneShape.find(filter).sort({ order: 1, name: 1 }).select('_id name code iconSvg image order status').lean(),
+    ]);
+
+    return {
+      ...diamondMasters,
+      metalColors,
+      metalPurities,
+      gemstoneTypes,
+      gemstoneShapes,
     };
   }
 }

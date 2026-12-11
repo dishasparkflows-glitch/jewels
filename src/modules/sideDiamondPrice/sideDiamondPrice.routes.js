@@ -9,8 +9,24 @@ router.get('/lookup', sideDiamondPriceController.getLookup);
 router.get('/', sideDiamondPriceController.getAll);
 router.get('/:id', sideDiamondPriceController.getOne);
 
+const rawWorkbookParser = express.raw({
+  type: [
+    'application/octet-stream',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'application/vnd.ms-excel',
+    'text/csv',
+  ],
+  limit: '10mb',
+});
+
 // Authenticated workbook import
-router.post('/import', authenticate, authorize(ROLES.SUPER_ADMIN, ROLES.ADMIN), sideDiamondPriceController.importExcel);
+router.post(
+  '/import',
+  authenticate,
+  authorize(ROLES.SUPER_ADMIN, ROLES.ADMIN),
+  rawWorkbookParser,
+  sideDiamondPriceController.importExcel
+);
 
 // Bulk save endpoint (Admin only)
 router.post('/bulk', authenticate, authorize(ROLES.SUPER_ADMIN, ROLES.ADMIN), sideDiamondPriceController.bulkSave);

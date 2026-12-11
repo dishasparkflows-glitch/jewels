@@ -49,7 +49,6 @@ const REFERENCE_RULES = {
     { model: 'Diamond', label: 'Diamond', fields: ['typeId'] },
     { model: 'CenterDiamondPrice', label: 'Center Diamond Price', fields: ['diamondTypeId'] },
     { model: 'SideDiamondPrice', label: 'Side Diamond Price', fields: ['diamondTypeId'] },
-    { model: 'DiamondPrice', label: 'Diamond Price', fields: ['diamondTypeId'] },
   ],
   DiamondShape: [
     {
@@ -68,7 +67,6 @@ const REFERENCE_RULES = {
     { model: 'Diamond', label: 'Diamond', fields: ['shapeId'] },
     { model: 'CenterDiamondPrice', label: 'Center Diamond Price', fields: ['diamondShapeId'] },
     { model: 'SideDiamondPrice', label: 'Side Diamond Price', fields: ['diamondShapeId'] },
-    { model: 'DiamondPrice', label: 'Diamond Price', fields: ['diamondShapeId'] },
   ],
   DiamondColor: [
     {
@@ -83,7 +81,6 @@ const REFERENCE_RULES = {
     { model: 'Diamond', label: 'Diamond', fields: ['colorId'] },
     { model: 'CenterDiamondPrice', label: 'Center Diamond Price', fields: ['diamondColorId'] },
     { model: 'SideDiamondPrice', label: 'Side Diamond Price', fields: ['diamondColorId'] },
-    { model: 'DiamondPrice', label: 'Diamond Price', fields: ['diamondColorId'] },
   ],
   DiamondClarity: [
     {
@@ -98,7 +95,6 @@ const REFERENCE_RULES = {
     { model: 'Diamond', label: 'Diamond', fields: ['clarityId'] },
     { model: 'CenterDiamondPrice', label: 'Center Diamond Price', fields: ['diamondClarityId'] },
     { model: 'SideDiamondPrice', label: 'Side Diamond Price', fields: ['diamondClarityId'] },
-    { model: 'DiamondPrice', label: 'Diamond Price', fields: ['diamondClarityId'] },
   ],
   GemstoneType: [
     { model: 'Product', label: 'Product', fields: ['gemstoneTypeIds'] },

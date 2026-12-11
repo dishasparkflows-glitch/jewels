@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
 const WhatsAppMessage = require('./whatsappMessage.model');
+const User = require('../user/user.model');
 const { escapeRegex } = require('../../utils/string');
 const WhatsAppTemplate = require('./whatsappTemplate.model');
 const IntegrationToken = require('./integrationToken.model');
@@ -126,10 +127,89 @@ class WhatsAppService {
     return { provider: PROVIDER, status: 'disconnected' };
   }
 
+  // ─── Messaging Helpers ─────────────────────────────────────────────
+
+  async _resolveParticipants({ to, customerId = null, recipientName = '', senderPhone = '' }) {
+    let resolvedCustomerId =
+      customerId && mongoose.Types.ObjectId.isValid(customerId) ? customerId : null;
+    let resolvedRecipientName = typeof recipientName === 'string' ? recipientName.trim() : '';
+
+    if ((!resolvedCustomerId || !resolvedRecipientName) && to) {
+      try {
+        const digits = String(to).replace(/\D/g, '');
+        const last10 = digits.length >= 10 ? digits.slice(-10) : digits;
+        if (last10) {
+          const userDoc = await User.findOne({
+            'profile.phone': { $regex: `${escapeRegex(last10)}$` },
+          })
+            .select('_id profile.firstName profile.lastName')
+            .lean();
+
+          if (userDoc) {
+            if (!resolvedCustomerId) resolvedCustomerId = userDoc._id;
+            if (!resolvedRecipientName) {
+              resolvedRecipientName = [userDoc.profile?.firstName, userDoc.profile?.lastName]
+                .filter(Boolean)
+                .join(' ')
+                .trim();
+            }
+          }
+        }
+      } catch {
+        // Recipient lookup is best-effort and should not block message dispatch
+      }
+    }
+
+    const brandName = getCompanyName(await getActiveStoreSetting());
+
+    return {
+      recipient: {
+        customerId: resolvedCustomerId,
+        phone: to,
+        name: resolvedRecipientName,
+      },
+      sender: {
+        phone: senderPhone || '',
+        name: brandName || '',
+      },
+    };
+  }
+
+  _extractExternalMessageId(result) {
+    return (
+      result?.id ||
+      result?.messageId ||
+      result?.data?.id ||
+      `cw_${Date.now()}_${Math.random().toString(36).substring(7)}`
+    );
+  }
+
+  async _markMessageSent(messageRecord, result) {
+    const externalMessageId = this._extractExternalMessageId(result);
+    messageRecord.delivery.status = 'sent';
+    messageRecord.delivery.externalMessageId = externalMessageId;
+    messageRecord.delivery.providerMessageId = externalMessageId;
+    messageRecord.delivery.sentAt = new Date();
+    messageRecord.error = null;
+    await messageRecord.save();
+    return externalMessageId;
+  }
+
+  async _markMessageFailed(messageRecord, err, fallbackCode) {
+    messageRecord.delivery.status = 'failed';
+    messageRecord.delivery.failedAt = new Date();
+    messageRecord.error = {
+      code: String(err.statusCode || fallbackCode),
+      message: err.message || 'Message delivery failed',
+      failureReason: err.message || 'Message delivery failed',
+    };
+    await messageRecord.save();
+  }
+
   // ─── Messaging ─────────────────────────────────────────────────────
 
     // ------------------------------- send text message ----------------------------
-  async sendTextMessage(to, message) {
+  async sendTextMessage(to, message, options = {}) {
     if (!to || !message) {
       throw new ApiError(400, 'Recipient phone number and message are required');
     }
@@ -146,16 +226,30 @@ class WhatsAppService {
       throw new ApiError(400, 'Cannot send WhatsApp message to the sender business phone number.');
     }
 
+    const { recipient, sender } = await this._resolveParticipants({
+      to: normalizedTo,
+      customerId: options.customerId || null,
+      recipientName: options.recipientName || '',
+      senderPhone: creds.phoneNumber || '',
+    });
+
     // Create queued message record
     const messageRecord = await WhatsAppMessage.create({
-      integrationTokenId: creds.dbTokenId,
-      provider: PROVIDER,
-      to: normalizedTo,
-      from: creds.phoneNumber,
-      type: 'text',
-      message: message.trim(),
-      renderedPreview: message.trim(),
-      status: 'queued',
+      integration: {
+        tokenId: creds.dbTokenId || null,
+        provider: PROVIDER,
+      },
+      recipient,
+      sender,
+      content: {
+        type: 'text',
+        text: message.trim(),
+        template: null,
+      },
+      delivery: {
+        status: 'queued',
+      },
+      error: null,
     });
 
     try {
@@ -175,17 +269,7 @@ class WhatsAppService {
         baseUrl: creds.apiUrl,
       });
 
-      const externalMessageId =
-        result?.id ||
-        result?.messageId ||
-        result?.data?.id ||
-        `cw_${Date.now()}_${Math.random().toString(36).substring(7)}`;
-
-      messageRecord.status = 'sent';
-      messageRecord.externalMessageId = externalMessageId;
-      messageRecord.providerMessageId = externalMessageId;
-      messageRecord.sentAt = new Date();
-      await messageRecord.save();
+      const externalMessageId = await this._markMessageSent(messageRecord, result);
 
       return {
         success: true,
@@ -194,27 +278,28 @@ class WhatsAppService {
         data: result,
       };
     } catch (err) {
-      messageRecord.status = 'failed';
-      messageRecord.failedAt = new Date();
-      messageRecord.failureReason = err.message;
-      messageRecord.error = {
-        code: String(err.statusCode || 'SEND_ERROR'),
-        message: err.message,
-      };
-      await messageRecord.save();
+      await this._markMessageFailed(messageRecord, err, 'SEND_ERROR');
       throw err;
     }
   }
 
     // ------------------------------- send test message ----------------------------
-  async sendTestMessage(to, message) {
+  async sendTestMessage(to, message, options = {}) {
     const brandName = getCompanyName(await getActiveStoreSetting());
     const text = message || `${brandName} WhatsApp integration test message.`;
-    return this.sendTextMessage(to, text);
+    return this.sendTextMessage(to, text, options);
   }
 
     // ------------------------------- send template message ----------------------------
-  async sendTemplateMessage({ to, templateName, language = 'en_US', variables = [], context = null }) {
+  async sendTemplateMessage({
+    to,
+    templateName,
+    language = 'en_US',
+    variables = [],
+    context = null,
+    customerId = null,
+    recipientName = '',
+  }) {
     if (!to || !templateName) {
       throw new ApiError(400, 'Recipient phone number and templateName are required');
     }
@@ -267,21 +352,46 @@ class WhatsAppService {
     const templateLang = t.language || template.language || language || 'English';
     const providerTemplateName = template.provider?.templateName || tName;
 
+    const contextCustomerName =
+      recipientName ||
+      context?.customer?.name ||
+      context?.appointment?.customerName ||
+      [context?.customer?.firstName, context?.customer?.lastName].filter(Boolean).join(' ') ||
+      '';
+    const contextCustomerId = customerId || context?.customer?._id || context?.customer?.id || null;
+
+    const { recipient, sender } = await this._resolveParticipants({
+      to: normalizedTo,
+      customerId: contextCustomerId,
+      recipientName: contextCustomerName,
+      senderPhone: creds.phoneNumber || '',
+    });
+
     // 3. Create queued message record
     const messageRecord = await WhatsAppMessage.create({
-      integrationTokenId: creds.dbTokenId,
-      provider: PROVIDER,
-      to: normalizedTo,
-      from: creds.phoneNumber,
-      type: 'template',
-      templateName: tName,
-      templateLanguage: templateLang,
-      variables: plainVariables,
-      parameters,
-      expectedParameterCount: (template.variables || []).length,
-      actualParameterCount: parameters.length,
-      renderedPreview,
-      status: 'queued',
+      integration: {
+        tokenId: creds.dbTokenId || null,
+        provider: PROVIDER,
+      },
+      recipient,
+      sender,
+      content: {
+        type: 'template',
+        text: '',
+        template: {
+          name: tName,
+          language: templateLang,
+          variables: plainVariables,
+          parameters,
+          expectedParameterCount: (template.variables || []).length,
+          actualParameterCount: parameters.length,
+          renderedPreview,
+        },
+      },
+      delivery: {
+        status: 'queued',
+      },
+      error: null,
     });
 
     // 4. Dispatch via ConnectWhats
@@ -307,17 +417,7 @@ class WhatsAppService {
         baseUrl: creds.apiUrl,
       });
 
-      const externalMessageId =
-        result?.id ||
-        result?.messageId ||
-        result?.data?.id ||
-        `cw_${Date.now()}_${Math.random().toString(36).substring(7)}`;
-
-      messageRecord.status = 'sent';
-      messageRecord.externalMessageId = externalMessageId;
-      messageRecord.providerMessageId = externalMessageId;
-      messageRecord.sentAt = new Date();
-      await messageRecord.save();
+      const externalMessageId = await this._markMessageSent(messageRecord, result);
 
       return {
         success: true,
@@ -328,14 +428,7 @@ class WhatsAppService {
         data: result,
       };
     } catch (err) {
-      messageRecord.status = 'failed';
-      messageRecord.failedAt = new Date();
-      messageRecord.failureReason = err.message;
-      messageRecord.error = {
-        code: String(err.statusCode || 'TEMPLATE_ERROR'),
-        message: err.message,
-      };
-      await messageRecord.save();
+      await this._markMessageFailed(messageRecord, err, 'TEMPLATE_ERROR');
       throw err;
     }
   }
@@ -343,23 +436,31 @@ class WhatsAppService {
     // ------------------------------- get message history ----------------------------
   async getMessageHistory(queryParams = {}) {
     const { page, limit, skip } = getPagination(queryParams);
-    const filter = { 'meta.deletedAt': null };
+    const filter = {};
 
     if (queryParams.status) {
-      filter.status = queryParams.status;
+      filter['delivery.status'] = String(queryParams.status).trim().toLowerCase();
     }
     if (queryParams.type) {
-      filter.type = queryParams.type;
+      filter['content.type'] = String(queryParams.type).trim().toLowerCase();
     }
-    if (queryParams.to) {
-      filter.to = new RegExp(queryParams.to.replace(/\D/g, ''), 'i');
+    if (queryParams.to || queryParams.phone) {
+      const phoneDigits = String(queryParams.to || queryParams.phone).replace(/\D/g, '');
+      if (phoneDigits) {
+        filter['recipient.phone'] = new RegExp(phoneDigits, 'i');
+      }
     }
-    if (queryParams.search) {
+    if (queryParams.customerId && mongoose.Types.ObjectId.isValid(queryParams.customerId)) {
+      filter['recipient.customerId'] = queryParams.customerId;
+    }
+    if (queryParams.search && queryParams.search.trim()) {
+      const searchRx = new RegExp(escapeRegex(queryParams.search.trim()), 'i');
       filter.$or = [
-        { to: new RegExp(escapeRegex(queryParams.search.trim()), 'i') },
-        { templateName: new RegExp(escapeRegex(queryParams.search.trim()), 'i') },
-        { message: new RegExp(escapeRegex(queryParams.search.trim()), 'i') },
-        { renderedPreview: new RegExp(escapeRegex(queryParams.search.trim()), 'i') },
+        { 'recipient.phone': searchRx },
+        { 'recipient.name': searchRx },
+        { 'content.template.name': searchRx },
+        { 'content.text': searchRx },
+        { 'content.template.renderedPreview': searchRx },
       ];
     }
 
@@ -417,21 +518,32 @@ class WhatsAppService {
 
     const update = {};
     if (['sent', 'delivered', 'read', 'failed'].includes(status)) {
-      update.status = status;
-      if (status === 'delivered') update.deliveredAt = new Date();
-      if (status === 'read') update.readAt = new Date();
+      update['delivery.status'] = status;
+      if (status === 'sent') update['delivery.sentAt'] = new Date();
+      if (status === 'delivered') update['delivery.deliveredAt'] = new Date();
+      if (status === 'read') update['delivery.readAt'] = new Date();
       if (status === 'failed') {
-        update.failedAt = new Date();
-        update.failureReason = payload.reason || payload.error?.message || 'Delivery failed';
+        const failureReason = payload.reason || payload.error?.message || 'Delivery failed';
+        update['delivery.failedAt'] = new Date();
+        update.error = {
+          code: String(payload.error?.code || payload.code || 'WEBHOOK_FAILED'),
+          message: payload.error?.message || failureReason,
+          failureReason,
+        };
       }
     }
 
     if (Object.keys(update).length > 0) {
       const filter = messageId
-        ? { $or: [{ externalMessageId: messageId }, { providerMessageId: messageId }] }
-        : { to: normalizePhoneNumber(payload.to) };
+        ? {
+            $or: [
+              { 'delivery.externalMessageId': messageId },
+              { 'delivery.providerMessageId': messageId },
+            ],
+          }
+        : { 'recipient.phone': normalizePhoneNumber(payload.to) };
 
-      await WhatsAppMessage.findOneAndUpdate(filter, { $set: update });
+      await WhatsAppMessage.findOneAndUpdate(filter, { $set: update }, { sort: { createdAt: -1 } });
     }
 
     return { handled: true, status };
@@ -470,6 +582,8 @@ class WhatsAppService {
         await this.sendTemplateMessage({
           to: normalizedPhone,
           templateName: tmpl.template?.name || tmpl.name,
+          customerId: appointment.userId || null,
+          recipientName: fullName,
           context: {
             customer: { name: fullName },
             appointment: {
@@ -490,7 +604,10 @@ class WhatsAppService {
         msg = `💍 *${brandUpper}: APPOINTMENT REQUEST RECEIVED* ✨\n\nHello ${fullName},\nWe have received your appointment request.\n\n📅 Date: ${dateStr}\n⏰ Time: ${preferredTime}\n⏳ Status: Under Review\n\nOur stylists will confirm your slot shortly. ✨`;
       }
 
-      await this.sendTextMessage(normalizedPhone, msg);
+      await this.sendTextMessage(normalizedPhone, msg, {
+        customerId: appointment.userId || null,
+        recipientName: fullName,
+      });
     } catch (err) {
       console.error('[WhatsAppService] Failed to send appointment notification:', err.message);
     }
@@ -508,14 +625,17 @@ class WhatsAppService {
         ? `💍 *${brandUpper}: CUSTOM DESIGN CONFIRMED* ✨\n\nHello ${name},\nYour custom jewelry consultation is *CONFIRMED*. Our jewelry designers will contact you shortly to review CAD drafts. 💍`
         : `💍 *${brandUpper}: CUSTOM INQUIRY RECEIVED* ✨\n\nHello ${name},\nThank you for reaching out for a bespoke jewelry design!\n\n💎 Stone: ${stoneType}\n👑 Metal: ${metalType}\n💰 Budget: ₹${budget}\n\nOur styling team will contact you shortly. ✨`;
 
-      await this.sendTextMessage(normalizedPhone, msg);
+      await this.sendTextMessage(normalizedPhone, msg, {
+        customerId: inquiry.userId || null,
+        recipientName: name,
+      });
     } catch (err) {
       console.error('[WhatsAppService] Failed to send custom inquiry notification:', err.message);
     }
   }
 
   // ------------------------------- send invoice notification ----------------------------
-  async sendWhatsAppInvoice(to, pdfBuffer, orderNumber) {
+  async sendWhatsAppInvoice(to, pdfBuffer, orderNumber, options = {}) {
     try {
       const normalizedPhone = normalizePhoneNumber(to);
       const cleanOrderNum = orderNumber ? String(orderNumber).replace(/^#/, '') : 'N/A';
@@ -523,7 +643,7 @@ class WhatsAppService {
       const brandUpper = brandName.toUpperCase();
       const msg = `💍 *${brandUpper}: YOUR INVOICE* 💍\n\nYour invoice for order *#${cleanOrderNum}* is ready. Please view or download it from your ${brandName} account order history.\n\n_Thank you for choosing ${brandUpper}._`;
 
-      await this.sendTextMessage(normalizedPhone, msg);
+      await this.sendTextMessage(normalizedPhone, msg, options);
       return { success: true };
     } catch (err) {
       console.error('[WhatsAppService] Failed to send WhatsApp invoice notification:', err.message);

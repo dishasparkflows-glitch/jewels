@@ -79,7 +79,7 @@ const SYSTEM_MODULES = [
     title: 'Diamond Rates',
     group: 'Pricing Hub',
     path: '/pricing-hub/diamond-rates',
-    apiPrefixes: ['/diamond-prices', '/center-diamond-prices', '/side-diamond-prices'],
+    apiPrefixes: ['/center-diamond-prices', '/side-diamond-prices'],
   },
   {
     id: 'currencies',
@@ -409,10 +409,10 @@ const MODULE_DEPENDENCY_RULES = {
     { id: 'diamond-clarity', model: 'Diamond -> DiamondClarity', reason: 'Used in Diamond Clarity dropdown' },
   ],
   'diamond-rates': [
-    { id: 'diamond-types', model: 'DiamondPrice -> DiamondType', reason: 'Used in Diamond Type pricing rows' },
-    { id: 'diamond-shapes', model: 'DiamondPrice -> DiamondShape', reason: 'Used in Diamond Shape pricing rows' },
-    { id: 'diamond-color', model: 'DiamondPrice -> DiamondColor', reason: 'Used in Diamond Color pricing rows' },
-    { id: 'diamond-clarity', model: 'DiamondPrice -> DiamondClarity', reason: 'Used in Diamond Clarity pricing rows' },
+    { id: 'diamond-types', model: 'CenterDiamondPrice / SideDiamondPrice -> DiamondType', reason: 'Used in Diamond Type pricing rows' },
+    { id: 'diamond-shapes', model: 'CenterDiamondPrice / SideDiamondPrice -> DiamondShape', reason: 'Used in Diamond Shape pricing rows' },
+    { id: 'diamond-color', model: 'CenterDiamondPrice / SideDiamondPrice -> DiamondColor', reason: 'Used in Diamond Color pricing rows' },
+    { id: 'diamond-clarity', model: 'CenterDiamondPrice / SideDiamondPrice -> DiamondClarity', reason: 'Used in Diamond Clarity pricing rows' },
   ],
   'jewelry-products': [
     { id: 'categories', model: 'Product -> Category', reason: 'Used in Category dropdown' },

@@ -76,6 +76,16 @@ const returnSchema = new mongoose.Schema(
       type: String,
       default: 'Exchange/Return requested by customer',
     },
+    images: {
+      type: [
+        {
+          _id: false,
+          url: { type: String, required: true, trim: true },
+          key: { type: String, default: '', trim: true },
+        },
+      ],
+      default: [],
+    },
     status: {
       type: String,
       enum: [

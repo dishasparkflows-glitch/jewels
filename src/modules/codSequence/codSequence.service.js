@@ -1,3 +1,4 @@
+const mongoose = require('mongoose');
 const CodSequence = require('./codSequence.model');
 const ApiError = require('../../utils/ApiError');
 const { getPagination, getPaginationMeta } = require('../../utils/pagination');
@@ -10,6 +11,9 @@ class CodSequenceService {
 
   // ------------------------------- get one cod sequence ----------------------------
   async getOne(id) {
+    if (!mongoose.isValidObjectId(id)) {
+      throw new ApiError(400, 'Invalid COD sequence tier ID');
+    }
     const item = await CodSequence.findOne({ _id: id });
     if (!item) {
       throw new ApiError(404, 'COD sequence tier not found');
@@ -20,7 +24,7 @@ class CodSequenceService {
   // ------------------------------- get all cod sequences ----------------------------
   async getAll(queryParams = {}) {
     const { page, limit, skip } = getPagination(queryParams);
-    const filter = { 'meta.deletedAt': null };
+    const filter = {};
 
     if (queryParams.status) {
       filter.status = queryParams.status;
@@ -35,7 +39,7 @@ class CodSequenceService {
 
     const [items, total] = await Promise.all([
       CodSequence.find(filter)
-        .sort({ uptoAmount: 1, 'meta.createdAt': -1 })
+        .sort({ uptoAmount: 1, _id: -1 })
         .skip(skip)
         .limit(limit)
         .lean(),
@@ -46,8 +50,8 @@ class CodSequenceService {
   }
 
   // ------------------------------- get cod sequence lookup ----------------------------
-  async getLookup(queryParams = {}) {
-    const filter = { 'meta.deletedAt': null, status: 'active' };
+  async getLookup() {
+    const filter = { status: 'active' };
     return await CodSequence.find(filter)
       .sort({ uptoAmount: 1 })
       .select('_id uptoAmount chargeType chargeValue status')
@@ -62,7 +66,7 @@ class CodSequenceService {
 
     // Find the lowest tier where uptoAmount >= orderAmount
     const tier = await CodSequence.findOne({
-      'meta.deletedAt': null, status: 'active',
+      status: 'active',
       uptoAmount: { $gte: amount },
     }).sort({ uptoAmount: 1 });
 
@@ -92,6 +96,9 @@ class CodSequenceService {
 
   // ------------------------------- update cod sequence ----------------------------
   async update(id, data) {
+    if (!mongoose.isValidObjectId(id)) {
+      throw new ApiError(400, 'Invalid COD sequence tier ID');
+    }
     const item = await CodSequence.findOneAndUpdate(
       { _id: id },
       { $set: data },
@@ -110,24 +117,24 @@ class CodSequenceService {
     if (!Array.isArray(ids) || ids.length === 0) {
       throw new ApiError(400, 'ids array is required for bulk delete');
     }
-    const result = await CodSequence.updateMany(
-      { _id: { $in: ids } },
-      { $set: { status: 'inactive', 'meta.deletedAt': new Date() } }
-    );
+    const validIds = ids.filter((id) => mongoose.isValidObjectId(id));
+    if (validIds.length === 0) {
+      throw new ApiError(400, 'No valid COD sequence tier IDs provided');
+    }
+    const result = await CodSequence.deleteMany({ _id: { $in: validIds } });
     return {
-      message: `${result.modifiedCount || 0} COD sequence tier(s) deleted successfully`,
-      deletedCount: result.modifiedCount || 0,
-      ids,
+      message: `${result.deletedCount || 0} COD sequence tier(s) deleted successfully`,
+      deletedCount: result.deletedCount || 0,
+      ids: validIds,
     };
   }
 
   // ------------------------------- delete cod sequence ----------------------------
   async delete(id) {
-    const item = await CodSequence.findOneAndUpdate(
-      { _id: id },
-      { $set: { 'meta.deletedAt': new Date() } },
-      { returnDocument: 'after' }
-    );
+    if (!mongoose.isValidObjectId(id)) {
+      throw new ApiError(400, 'Invalid COD sequence tier ID');
+    }
+    const item = await CodSequence.findOneAndDelete({ _id: id });
 
     if (!item) {
       throw new ApiError(404, 'COD sequence tier not found');

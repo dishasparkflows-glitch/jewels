@@ -28,14 +28,27 @@ class WhatsAppController {
 
     // ------------------------------- send whatsapp text message ----------------------------
   sendTextMessage = catchAsync(async (req, res) => {
-    const { to, message } = req.body;
-    const result = await whatsappService.sendTextMessage(to, message);
+    const { to, message, customerId, recipientName, name } = req.body;
+    const result = await whatsappService.sendTextMessage(to, message, {
+      customerId,
+      recipientName: recipientName || name,
+    });
     ApiResponse.success(res, result, 'WhatsApp text message dispatched successfully');
   });
 
     // ------------------------------- send whatsapp template message ----------------------------
   sendTemplateMessage = catchAsync(async (req, res) => {
-    const { to, recipientPhone, templateName, language, variables, context } = req.body;
+    const {
+      to,
+      recipientPhone,
+      customerId,
+      recipientName,
+      name,
+      templateName,
+      language,
+      variables,
+      context,
+    } = req.body;
     const phone = to || recipientPhone;
     const result = await whatsappService.sendTemplateMessage({
       to: phone,
@@ -43,14 +56,19 @@ class WhatsAppController {
       language,
       variables,
       context,
+      customerId,
+      recipientName: recipientName || name,
     });
     ApiResponse.success(res, result, 'WhatsApp template message dispatched successfully');
   });
 
     // ------------------------------- send whatsapp test message ----------------------------
   sendTestMessage = catchAsync(async (req, res) => {
-    const { to, message } = req.body;
-    const result = await whatsappService.sendTestMessage(to, message);
+    const { to, message, customerId, recipientName, name } = req.body;
+    const result = await whatsappService.sendTestMessage(to, message, {
+      customerId,
+      recipientName: recipientName || name,
+    });
     ApiResponse.success(res, result, 'Test message sent successfully');
   });
 

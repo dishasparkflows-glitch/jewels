@@ -53,59 +53,65 @@ async function validateTarget(module, recordId, slot) {
 
 // ------------------------------- save theme media ----------------------------
 async function save(themeId, body, actorId) {
-  const { module, recordId, slot, key } = body;
+  const { module, recordId, slot, key } = body || {};
   await validateTarget(module, recordId, slot);
 
   if (!mongoose.isValidObjectId(themeId)) {
     throw new ApiError(400, 'Invalid theme');
   }
 
-  const theme = await Theme.findOne({ _id: themeId, status: 'draft', 'meta.deletedAt': null });
+  const theme = await Theme.findOne({ _id: themeId, 'meta.deletedAt': null });
   if (!theme) {
-    throw new ApiError(409, 'Only draft themes can receive images. Duplicate a published theme first.');
+    throw new ApiError(404, 'Theme not found');
+  }
+  if (theme.status === 'archived') {
+    throw new ApiError(409, 'Archived themes cannot receive images.');
   }
 
-  let asset = null;
-  if (key) {
-    if (typeof key !== 'string' || !/^(website-)?themes\/[a-zA-Z0-9._/-]+$/.test(key) || key.includes('..')) {
-      throw new ApiError(400, 'Invalid theme upload key');
-    }
-    asset = { _id: new mongoose.Types.ObjectId(), key, url: publicUrl(key) };
+  const ThemeMediaMapping = require('./themeMediaMapping.model');
+  const Gallery = require('../gallery/gallery.model');
+  const themeMediaMappingService = require('./themeMediaMapping.service');
+
+  if (!key) {
+    await ThemeMediaMapping.deleteOne({ themeId, recordId });
+    return { mediaOverrides: [] };
   }
 
-  // Compare-and-swap prevents one uploader from silently overwriting another mapping.
-  const previous = theme.config.mediaOverrides || [];
-  const next = previous.filter(
-    (row) => !(row.module === module && String(row.recordId) === recordId && row.slot === slot)
-  );
-
-  if (asset) {
-    next.push({ module, recordId, slot, assetId: asset._id });
+  if (typeof key !== 'string' || !/^(website-)?themes\/[a-zA-Z0-9._/-]+$/.test(key) || key.includes('..')) {
+    throw new ApiError(400, 'Invalid theme upload key');
   }
 
-  const unchanged = previous.length
-    ? { 'config.mediaOverrides': previous }
-    : { $or: [{ 'config.mediaOverrides': [] }, { 'config.mediaOverrides': { $exists: false } }] };
+  const url = publicUrl(key);
+  let galleryDoc = await Gallery.findOne({ 'image.key': key, 'meta.deletedAt': null });
+  if (!galleryDoc) {
+    galleryDoc = await Gallery.create({
+      name: `${module}-${slot}-${Date.now()}`,
+      themeId: theme._id,
+      module: module === 'celebrate' ? 'celebrate' : module === 'category' ? 'category' : 'banner',
+      image: { url, key },
+      status: 'active',
+      meta: { createdBy: actorId || null, updatedBy: actorId || null },
+    });
+  }
 
-  const updated = await Theme.findOneAndUpdate(
-    { _id: themeId, status: 'draft', ...unchanged },
-    {
-      $set: {
-        'config.mediaOverrides': next,
-        'meta.updatedBy': actorId,
+  const res = await themeMediaMappingService.upsertMapping({
+    themeId,
+    recordId,
+    galleryId: galleryDoc._id,
+    status: 'active',
+  });
+
+  return {
+    mapping: res.mapping,
+    mediaOverrides: [
+      {
+        module,
+        recordId,
+        slot,
+        asset: { url: res.mapping?.imageUrl || url, key: res.mapping?.imageKey || key },
       },
-    },
-    { new: true, runValidators: true }
-  );
-
-  if (!updated) {
-    throw new ApiError(409, 'Theme changed while uploading. Refresh and try again.');
-  }
-
-  const themeService = require('./theme.service');
-  await themeService.writeHistory(updated, 'updated', actorId, 'Theme image mapping updated.');
-
-  return resolve(updated.config.toObject());
+    ],
+  };
 }
 
 // ------------------------------- resolve theme media ----------------------------

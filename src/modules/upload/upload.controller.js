@@ -4,8 +4,8 @@ const ApiError = require('../../utils/ApiError');
 const cloudflareR2 = require('../../utils/cloudflareR2');
 const { ROLES } = require('../../config/constants');
 
-const CUSTOMER_ALLOWED_MODULES = new Set(['users', 'reviews', 'custom-inquiries', 'custom-inquiry', 'review', 'user']);
-const CUSTOMER_ALLOWED_DELETE_PREFIXES = ['users/', 'reviews/', 'custom-inquiries/'];
+const CUSTOMER_ALLOWED_MODULES = new Set(['users', 'reviews', 'custom-inquiries', 'custom-inquiry', 'review', 'user', 'returns', 'return']);
+const CUSTOMER_ALLOWED_DELETE_PREFIXES = ['users/', 'reviews/', 'custom-inquiries/', 'returns/'];
 const MAX_PRESIGNED_BATCH = 50;
 const MAX_FILE_INFO_BATCH = 50;
 

@@ -32,6 +32,25 @@ class ReturnController {
     const returnDoc = await returnService.updateReturnStatus(req.params.id, req.body);
     return ApiResponse.success(res, returnDoc, 'Return status updated');
   });
+
+  // ------------------------------- cancel return request ----------------------------
+  cancelReturn = catchAsync(async (req, res) => {
+    const returnDoc = await returnService.cancelReturn(req.params.id, req.user);
+    return ApiResponse.success(res, returnDoc, 'Return request cancelled');
+  });
+
+  // ------------------------------- delete return ----------------------------
+  deleteReturn = catchAsync(async (req, res) => {
+    const result = await returnService.deleteReturn(req.params.id, req.user?._id);
+    return ApiResponse.success(res, result, result.message);
+  });
+
+  // ------------------------------- bulk delete returns ----------------------------
+  bulkDeleteReturns = catchAsync(async (req, res) => {
+    const ids = req.body?.ids || [];
+    const result = await returnService.bulkDeleteReturns(ids, req.user?._id);
+    return ApiResponse.success(res, result, result.message);
+  });
 }
 
 module.exports = new ReturnController();

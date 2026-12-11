@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
 const Order = require('./order.model');
+const Return = require('../return/return.model');
 const Cart = require('../cart/cart.model');
 const Setting = require('../setting/setting.model');
 const couponService = require('../coupon/coupon.service');
@@ -324,7 +325,22 @@ class OrderService {
 
       if (recipientPhone) {
         try {
-          const waResult = await whatsappService.sendWhatsAppInvoice(recipientPhone, pdfBuffer, order.orderNumber);
+          const recipientName = [
+            order.customer?.firstName || order.shippingAddress?.firstName,
+            order.customer?.lastName || order.shippingAddress?.lastName,
+          ]
+            .filter(Boolean)
+            .join(' ')
+            .trim();
+          const waResult = await whatsappService.sendWhatsAppInvoice(
+            recipientPhone,
+            pdfBuffer,
+            order.orderNumber,
+            {
+              customerId: order.userId || null,
+              recipientName,
+            }
+          );
           if (waResult?.success) {
             dispatched.push('whatsapp');
           } else {
@@ -368,6 +384,15 @@ class OrderService {
     }
 
     checkOrderAccess(order, user, accessToken);
+
+    const latestReturn = await Return.findOne({ orderId: order._id, 'meta.deletedAt': null })
+      .sort({ 'meta.createdAt': -1, _id: -1 })
+      .select('returnNumber status reason images refund pickupAddress meta.createdAt')
+      .lean();
+    if (latestReturn) {
+      order.returnRequest = latestReturn;
+    }
+
     return order;
   }
 
@@ -386,6 +411,15 @@ class OrderService {
     }
 
     checkOrderAccess(order, user, accessToken);
+
+    const latestReturn = await Return.findOne({ orderId: order._id, 'meta.deletedAt': null })
+      .sort({ 'meta.createdAt': -1, _id: -1 })
+      .select('returnNumber status reason images refund pickupAddress meta.createdAt')
+      .lean();
+    if (latestReturn) {
+      order.returnRequest = latestReturn;
+    }
+
     return order;
   }
 
@@ -408,7 +442,7 @@ class OrderService {
         .sort(sortSpec)
         .skip(skip)
         .limit(limit)
-        .populate('items.refId', 'basicInfo media assets ornate colorImages sku title image carat')
+        .populate('items.refId', 'basicInfo ornate colorImages image carat')
         .populate('orderTimeline.placed.by', 'profile.firstName profile.lastName auth.email role')
         .populate('orderTimeline.accepted.by', 'profile.firstName profile.lastName auth.email role')
         .populate('orderTimeline.cancelled.by', 'profile.firstName profile.lastName auth.email role')
@@ -445,6 +479,33 @@ class OrderService {
       else if (st === 'returned') statusCounts.returned += cnt;
     }
 
+    const orderIds = items.map((ord) => ord._id).filter(Boolean);
+    if (orderIds.length > 0) {
+      const returnsList = await Return.find({
+        orderId: { $in: orderIds },
+        'meta.deletedAt': null,
+      })
+        .sort({ 'meta.createdAt': -1, _id: -1 })
+        .select('orderId returnNumber status reason refund meta.createdAt')
+        .lean();
+
+      const returnMap = new Map();
+      for (const ret of returnsList) {
+        const key = String(ret.orderId);
+        const existing = returnMap.get(key);
+        const isActive = !['rejected', 'cancelled'].includes(ret.status);
+        if (!existing || (isActive && ['rejected', 'cancelled'].includes(existing.status))) {
+          returnMap.set(key, ret);
+        }
+      }
+      for (const ord of items) {
+        const matchedReturn = returnMap.get(String(ord._id));
+        if (matchedReturn) {
+          ord.returnRequest = matchedReturn;
+        }
+      }
+    }
+
     return { items, pagination: getPaginationMeta(total, page, limit), statusCounts };
   }
 
@@ -459,7 +520,7 @@ class OrderService {
         .skip(skip)
         .limit(limit)
         .populate('userId', 'profile.firstName profile.lastName auth.email')
-        .populate('items.refId', 'basicInfo media assets ornate colorImages sku title image carat')
+        .populate('items.refId', 'basicInfo ornate colorImages image carat')
         .populate('orderTimeline.placed.by', 'profile.firstName profile.lastName auth.email role')
         .populate('orderTimeline.accepted.by', 'profile.firstName profile.lastName auth.email role')
         .populate('orderTimeline.cancelled.by', 'profile.firstName profile.lastName auth.email role')

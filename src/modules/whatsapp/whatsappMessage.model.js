@@ -1,43 +1,16 @@
 const mongoose = require('mongoose');
 
-const whatsAppMessageSchema = new mongoose.Schema(
+const templateContentSchema = new mongoose.Schema(
   {
-    integrationTokenId: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: 'IntegrationToken',
-      default: null,
-    },
-    provider: {
-      type: String,
-      required: true,
-      default: 'connectwhats',
-      trim: true,
-    },
-    to: {
-      type: String,
-      required: true,
-      trim: true,
-      index: true,
-    },
-    from: {
+    name: {
       type: String,
       trim: true,
+      default: '',
     },
-    type: {
-      type: String,
-      enum: ['text', 'template', 'image', 'video', 'document', 'audio', 'TEXT', 'TEMPLATE'],
-      default: 'text',
-    },
-    message: {
-      type: String,
-    },
-    templateName: {
-      type: String,
-      trim: true,
-    },
-    templateLanguage: {
+    language: {
       type: String,
       default: 'en_US',
+      trim: true,
     },
     variables: {
       type: [mongoose.Schema.Types.Mixed],
@@ -49,41 +22,135 @@ const whatsAppMessageSchema = new mongoose.Schema(
     },
     expectedParameterCount: {
       type: Number,
+      default: 0,
     },
     actualParameterCount: {
       type: Number,
+      default: 0,
     },
     renderedPreview: {
       type: String,
       default: '',
     },
-    externalMessageId: {
+  },
+  { _id: false }
+);
+
+const contentSchema = new mongoose.Schema(
+  {
+    type: {
       type: String,
-      trim: true,
-      index: true,
+      enum: ['text', 'template', 'image', 'video', 'document', 'audio'],
+      default: 'text',
     },
-    providerMessageId: {
-      type: String,
-      trim: true,
-    },
-    status: {
-      type: String,
-      enum: ['queued', 'sent', 'delivered', 'read', 'failed', 'QUEUED', 'SENT', 'DELIVERED', 'READ', 'FAILED'],
-      default: 'queued',
-      index: true,
-    },
-    error: {
-      code: { type: String },
-      message: { type: String },
-    },
-    failureReason: {
+    text: {
       type: String,
       default: '',
     },
-    sentAt: { type: Date },
-    deliveredAt: { type: Date },
-    readAt: { type: Date },
-    failedAt: { type: Date },
+    template: {
+      type: templateContentSchema,
+      default: null,
+    },
+  },
+  { _id: false }
+);
+
+const messageErrorSchema = new mongoose.Schema(
+  {
+    code: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    message: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    failureReason: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+  },
+  { _id: false }
+);
+
+const whatsAppMessageSchema = new mongoose.Schema(
+  {
+    integration: {
+      tokenId: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'IntegrationToken',
+        default: null,
+      },
+      provider: {
+        type: String,
+        required: true,
+        default: 'connectwhats',
+        trim: true,
+      },
+    },
+    recipient: {
+      customerId: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'User',
+        default: null,
+        index: true,
+      },
+      phone: {
+        type: String,
+        required: true,
+        trim: true,
+        index: true,
+      },
+      name: {
+        type: String,
+        trim: true,
+        default: '',
+      },
+    },
+    sender: {
+      phone: {
+        type: String,
+        trim: true,
+        default: '',
+      },
+      name: {
+        type: String,
+        trim: true,
+        default: '',
+      },
+    },
+    content: {
+      type: contentSchema,
+      default: () => ({ type: 'text', text: '', template: null }),
+    },
+    delivery: {
+      status: {
+        type: String,
+        enum: ['queued', 'sent', 'delivered', 'read', 'failed'],
+        default: 'queued',
+        index: true,
+      },
+      externalMessageId: {
+        type: String,
+        trim: true,
+        index: true,
+      },
+      providerMessageId: {
+        type: String,
+        trim: true,
+      },
+      sentAt: { type: Date },
+      deliveredAt: { type: Date },
+      readAt: { type: Date },
+      failedAt: { type: Date },
+    },
+    error: {
+      type: messageErrorSchema,
+      default: null,
+    },
   },
   {
     timestamps: true,
@@ -93,7 +160,6 @@ const whatsAppMessageSchema = new mongoose.Schema(
 );
 
 whatsAppMessageSchema.index({ createdAt: -1 });
-whatsAppMessageSchema.index({ provider: 1, to: 1, status: 1 });
-
+whatsAppMessageSchema.index({ 'integration.provider': 1, 'recipient.phone': 1, 'delivery.status': 1 });
 
 module.exports = mongoose.model('WhatsAppMessage', whatsAppMessageSchema, 'whatsapp_messages');

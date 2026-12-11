@@ -399,15 +399,17 @@ class ThemeMediaMappingService {
       setDefaultsOnInsert: true,
     }).populate('galleryId');
 
-    await Gallery.updateOne(
-      { _id: targetGalleryId },
-      {
-        $set: {
-          themeId,
-          'meta.updatedAt': new Date(),
-        },
-      }
-    );
+    if (!galleryAsset.themeId) {
+      await Gallery.updateOne(
+        { _id: targetGalleryId },
+        {
+          $set: {
+            themeId,
+            'meta.updatedAt': new Date(),
+          },
+        }
+      );
+    }
 
     // If this theme is currently active, immediately sync this mapped record to banner/featureds
     try {
@@ -437,8 +439,8 @@ class ThemeMediaMappingService {
         recordId: mapping.recordId,
         galleryId: gAssetId,
         status: mapping.status,
-        imageUrl: gAsset?.image?.url || null,
-        imageKey: gAsset?.image?.key || null,
+        imageUrl: gAsset?.image?.url || galleryAsset.image?.url || null,
+        imageKey: gAsset?.image?.key || galleryAsset.image?.key || null,
       },
     };
   }
@@ -567,7 +569,6 @@ class ThemeMediaMappingService {
         key: imageKey,
         mediaType: banner.image?.mediaType || 'image',
       };
-      // If mobileImage exists or this banner is for mobile/common, update mobileImage as well
       if (!banner.mobileImage?.url || banner.display?.platform === 'mobile' || gAsset.platform === 'app') {
         banner.mobileImage = {
           url: imageUrl,
@@ -806,7 +807,7 @@ class ThemeMediaMappingService {
               url: img.url,
               key: img.key || '',
             };
-            if (!clone.mobileImage || clone.mobileImage.url) {
+            if (!clone.mobileImage || !clone.mobileImage.url) {
               clone.mobileImage = {
                 url: img.url,
                 key: img.key || '',

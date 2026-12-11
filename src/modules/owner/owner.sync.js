@@ -17,7 +17,6 @@ const DiamondSize = require('../diamondSize/diamondSize.model');
 const GemstoneType = require('../gemstoneType/gemstoneType.model');
 const GemstoneShape = require('../gemstoneShape/gemstoneShape.model');
 const GoldPrice = require('../goldPrice/goldPrice.model');
-const DiamondPrice = require('../diamondPrice/diamondPrice.model');
 const CenterDiamondPrice = require('../centerDiamondPrice/centerDiamondPrice.model');
 const SideDiamondPrice = require('../sideDiamondPrice/sideDiamondPrice.model');
 const Currency = require('../currency/currency.model');
@@ -40,7 +39,6 @@ const REFERENCE_MODELS = [
   GemstoneType,
   GemstoneShape,
   GoldPrice,
-  DiamondPrice,
   CenterDiamondPrice,
   SideDiamondPrice,
   Currency,

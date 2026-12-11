@@ -9,7 +9,7 @@ class CategoryController {
   create = catchAsync(async (req, res) => {
     const item = await categoryService.create(req.body);
     await redisClient.deleteByPattern('categories:*');
-    ApiResponse.created(res, null, 'Category created successfully');
+    ApiResponse.created(res, item, 'Category created successfully');
   });
 
   // ------------------------------- get all categories ----------------------------

@@ -368,6 +368,55 @@ const settingSchema = new mongoose.Schema(
       },
     },
 
+    // Homepage Brand Vision / Intro Section ("Your Vision. Our Craftsmanship")
+    brandVision: {
+      type: {
+        _id: false,
+        isEnabled: {
+          type: Boolean,
+          default: true,
+        },
+        showOnAllTemplates: {
+          type: Boolean,
+          default: false,
+        },
+        title: {
+          type: String,
+          default: 'Your Vision. Our Craftsmanship',
+        },
+        description: {
+          type: String,
+          default:
+            'At Ouros Jewels, We Offer Beautifully Crafted Fine Jewelry That Blends Timeless Elegance With Modern Sophistication. Each Piece Is Designed With Care To Mark Life\u2019s Special Occasions And Become Part Of Your Story.',
+        },
+        titleStyle: {
+          _id: false,
+          fontFamily: { type: String, trim: true, default: 'adelia' },
+          fontSize: { type: Number, min: 12, max: 72, default: 28 },
+          fontWeight: { type: String, enum: ['300', '400', '500', '600', '700'], default: '400' },
+          fontStyle: { type: String, enum: ['normal', 'italic'], default: 'normal' },
+          textAlign: { type: String, enum: ['left', 'center', 'right'], default: 'center' },
+          textTransform: { type: String, enum: ['none', 'uppercase', 'lowercase', 'capitalize'], default: 'none' },
+          color: { type: String, trim: true, default: '#1a1a1a' },
+          letterSpacing: { type: Number, min: -2, max: 12, default: 0.5 },
+          lineHeight: { type: Number, min: 0.9, max: 2.5, default: 1.3 },
+        },
+        descriptionStyle: {
+          _id: false,
+          fontFamily: { type: String, trim: true, default: 'inherit' },
+          fontSize: { type: Number, min: 10, max: 36, default: 16 },
+          fontWeight: { type: String, enum: ['300', '400', '500', '600', '700'], default: '400' },
+          fontStyle: { type: String, enum: ['normal', 'italic'], default: 'normal' },
+          textAlign: { type: String, enum: ['left', 'center', 'right', 'justify'], default: 'center' },
+          textTransform: { type: String, enum: ['none', 'uppercase', 'lowercase', 'capitalize'], default: 'none' },
+          color: { type: String, trim: true, default: '#6D6D6D' },
+          letterSpacing: { type: Number, min: -2, max: 10, default: 0.3 },
+          lineHeight: { type: Number, min: 1.0, max: 2.8, default: 1.7 },
+        },
+      },
+      default: undefined,
+    },
+
     // Newsletter Welcome Coupon Configuration
     newsletter: {
       _id: false,

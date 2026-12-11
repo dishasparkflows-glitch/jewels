@@ -52,8 +52,40 @@ const getMe = catchAsync(async (req, res) => {
 });
 
 // ------------------------------- update current user profile ----------------------------
+const SELF_PROFILE_FIELDS = ['firstName', 'lastName', 'phone', 'countryCode', 'bio', 'location', 'themeColor'];
+
+const BLOCKED_SELF_UPDATE_FIELDS = [
+  'role',
+  'isActive',
+  'password',
+  'createdBy',
+  'ownerId',
+  'statistics',
+  'auth',
+  'meta',
+];
+
 const updateMe = catchAsync(async (req, res) => {
-  const { role, isActive, password, createdBy, ...allowedData } = req.body;
+  const allowedData = { ...(req.body || {}) };
+  BLOCKED_SELF_UPDATE_FIELDS.forEach((field) => delete allowedData[field]);
+
+  const profilePatch =
+    allowedData.profile && typeof allowedData.profile === 'object' ? { ...allowedData.profile } : {};
+  delete profilePatch.isPhoneVerified;
+
+  for (const field of SELF_PROFILE_FIELDS) {
+    if (allowedData[field] !== undefined) {
+      if (profilePatch[field] === undefined) {
+        profilePatch[field] = allowedData[field];
+      }
+      delete allowedData[field];
+    }
+  }
+
+  if (Object.keys(profilePatch).length > 0) {
+    allowedData.profile = profilePatch;
+  }
+
   const user = await userService.update(req.user._id, allowedData);
   return ApiResponse.success(res, user, 'Profile updated successfully');
 });

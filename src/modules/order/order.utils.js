@@ -287,6 +287,13 @@ function checkOrderAccess(order, user = null, accessToken = null) {
     return;
   }
 
+  const userEmail = String(user.auth?.email || user.email || '').trim().toLowerCase();
+  const custEmail = String(order.customer?.email || '').trim().toLowerCase();
+  const shipEmail = String(order.shippingAddress?.email || '').trim().toLowerCase();
+  if (!ownerId && userEmail && (userEmail === custEmail || userEmail === shipEmail)) {
+    return;
+  }
+
   throw new ApiError(403, 'You do not have permission to access this order');
 }
 

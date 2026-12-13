@@ -19,10 +19,12 @@ const { registerCacheInvalidator } = require('../../utils/storefrontCache');
 const BOOTSTRAP_CACHE_TTL_MS = 2 * 60 * 1000;
 let bootstrapCache = null;
 let pendingStaticBootstrap = null;
+let bootstrapEpoch = Date.now();
 
 function invalidateBootstrapCache() {
   bootstrapCache = null;
   pendingStaticBootstrap = null;
+  bootstrapEpoch = Date.now();
 }
 
 registerCacheInvalidator('bootstrap', invalidateBootstrapCache);
@@ -229,15 +231,16 @@ class CommonService {
   async getRevision() {
     try {
       const setting = await Setting.findOne({ 'meta.deletedAt': null }).select('meta.updatedAt').lean();
-      const updatedAt = setting?.meta?.updatedAt || new Date().toISOString();
+      const settingTs = setting?.meta?.updatedAt ? new Date(setting.meta.updatedAt).getTime() : 0;
+      const revision = Math.max(settingTs, bootstrapEpoch);
       return {
-        revision: setting?.meta?.updatedAt ? new Date(setting.meta.updatedAt).getTime() : 0,
-        updatedAt,
+        revision,
+        updatedAt: new Date(revision || Date.now()).toISOString(),
       };
     } catch (_) {
       return {
-        revision: 0,
-        updatedAt: new Date().toISOString(),
+        revision: bootstrapEpoch,
+        updatedAt: new Date(bootstrapEpoch).toISOString(),
       };
     }
   }

@@ -1,6 +1,7 @@
 const currencyService = require('./currency.service');
 const catchAsync = require('../../utils/catchAsync');
 const ApiResponse = require('../../utils/ApiResponse');
+const redisClient = require('../../utils/redisClient');
 
 class CurrencyController {
     // ------------------------------- get currency lookup ----------------------------
@@ -55,18 +56,21 @@ class CurrencyController {
     // ------------------------------- create currency ----------------------------
   create = catchAsync(async (req, res) => {
     const currency = await currencyService.create(req.body);
+    await redisClient.deleteByPattern('currencies:*');
     ApiResponse.created(res, null, 'Currency created successfully');
   });
 
     // ------------------------------- update currency ----------------------------
   update = catchAsync(async (req, res) => {
     const currency = await currencyService.update(req.params.id, req.body);
+    await redisClient.deleteByPattern('currencies:*');
     ApiResponse.success(res, null, 'Currency updated successfully');
   });
 
     // ------------------------------- delete currency ----------------------------
   delete = catchAsync(async (req, res) => {
     const result = await currencyService.delete(req.params.id);
+    await redisClient.deleteByPattern('currencies:*');
     ApiResponse.success(res, null, result.message);
   });
 
@@ -74,18 +78,21 @@ class CurrencyController {
   bulkDelete = catchAsync(async (req, res) => {
     const ids = req.body?.ids || [];
     const result = await currencyService.bulkDelete(ids);
+    await redisClient.deleteByPattern('currencies:*');
     ApiResponse.success(res, result, result.message);
   });
 
   // ------------------------------- sync live rates ----------------------------
   syncLiveRates = catchAsync(async (req, res) => {
     const result = await currencyService.syncLiveRates();
+    await redisClient.deleteByPattern('currencies:*');
     ApiResponse.success(res, null, result.message);
   });
 
   // ------------------------------- sync one rate ----------------------------
   syncOneRate = catchAsync(async (req, res) => {
     const currency = await currencyService.syncOneRate(req.params.id);
+    await redisClient.deleteByPattern('currencies:*');
     ApiResponse.success(res, currency, `Live rate synced for ${currency.currencyInfo?.code}`);
   });
 }

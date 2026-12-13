@@ -16,6 +16,18 @@ const {
 } = require('../product/product.query');
 const { getEffectivePriceExpression } = require('../product/product.utils');
 const ApiError = require('../../utils/ApiError');
+const { registerCacheInvalidator } = require('../../utils/storefrontCache');
+
+const STOREFRONT_FILTERS_CACHE_TTL_MS = 2 * 60 * 1000;
+const storefrontFiltersCache = new Map();
+const pendingStorefrontFilters = new Map();
+
+function invalidateFilterCache() {
+  storefrontFiltersCache.clear();
+  pendingStorefrontFilters.clear();
+}
+
+registerCacheInvalidator('filters', invalidateFilterCache);
 
 const DEFAULT_PRICE_RANGES = [
   { label: 'Below ₹10,000', min: null, max: 10000, order: 1 },
@@ -247,8 +259,70 @@ async function buildOptionMatchPredicate(filterMeta, opt, effectivePrice) {
   return conds.length === 1 ? conds[0] : conds.length > 1 ? { $and: conds } : null;
 }
 
-async function attachStorefrontOptionCounts(cleanFilters, queryParams = {}, categoryId = null) {
-  if (!Array.isArray(cleanFilters) || cleanFilters.length === 0) return cleanFilters;
+async function buildOptionBranchEntries(cleanFilters, effectivePrice) {
+  const entries = [];
+  await Promise.all(
+    cleanFilters.map(async (f, fIdx) => {
+      const isCategoryFilter = f.key === 'category' || f.filterId === 'jewellery-types';
+      const filterId = f.filterId || f.id || f.key || String(fIdx);
+      await Promise.all(
+        (f.options || []).map(async (opt, oIdx) => {
+          const branchKey = `f_${fIdx}_${oIdx}`;
+          const optKey = `${filterId}::${String(opt._id ?? opt.value ?? opt.name ?? oIdx)}`;
+          const predicate = await buildOptionMatchPredicate(f, opt, effectivePrice);
+          if (!predicate) return;
+          entries.push({ fIdx, oIdx, branchKey, optKey, isCategoryFilter, predicate });
+        })
+      );
+    })
+  );
+  return entries;
+}
+
+async function buildCategoryCountsMap(branchEntries, categories, baseStorefront) {
+  const nonCategoryEntries = branchEntries.filter((entry) => !entry.isCategoryFilter);
+  if (nonCategoryEntries.length === 0 || !Array.isArray(categories) || categories.length === 0) {
+    return {};
+  }
+
+  const nonCategoryBranches = {};
+  for (const entry of nonCategoryEntries) {
+    nonCategoryBranches[entry.branchKey] = [{ $match: entry.predicate }, { $count: 'count' }];
+  }
+
+  const categoryCounts = {};
+  await Promise.all(
+    categories.map(async (cat) => {
+      const catIdStr = String(cat._id);
+      if (!mongoose.isValidObjectId(catIdStr)) return;
+      const scopedGrouped = await buildGroupListingCondition({
+        categoryParam: catIdStr,
+        categoryFilter: new mongoose.Types.ObjectId(catIdStr),
+      });
+      const scopedFilter = {
+        ...baseStorefront,
+        $and: [...(baseStorefront.$and || []), scopedGrouped.condition],
+      };
+      const [aggRes] = await Product.aggregate([
+        { $match: Product.find(scopedFilter).cast(Product) },
+        { $facet: nonCategoryBranches },
+      ]);
+      const counts = aggRes || {};
+      const catMap = {};
+      for (const entry of nonCategoryEntries) {
+        catMap[entry.optKey] = counts[entry.branchKey]?.[0]?.count ?? 0;
+      }
+      categoryCounts[catIdStr] = catMap;
+    })
+  );
+
+  return categoryCounts;
+}
+
+async function attachStorefrontOptionCounts(cleanFilters, queryParams = {}, categoryId = null, options = {}) {
+  if (!Array.isArray(cleanFilters) || cleanFilters.length === 0) {
+    return { filters: cleanFilters, categoryCounts: undefined };
+  }
 
   try {
     const effectivePrice = getEffectivePriceExpression();
@@ -280,32 +354,23 @@ async function attachStorefrontOptionCounts(cleanFilters, queryParams = {}, cate
       };
     }
 
+    const branchEntries = await buildOptionBranchEntries(cleanFilters, effectivePrice);
     const globalBranches = {};
     const scopedBranches = {};
     const branchLookup = new Map();
 
-    await Promise.all(
-      cleanFilters.map(async (f, fIdx) => {
-        const isCategoryFilter = f.key === 'category' || f.filterId === 'jewellery-types';
-        await Promise.all(
-          (f.options || []).map(async (opt, oIdx) => {
-            const branchKey = `f_${fIdx}_${oIdx}`;
-            const predicate = await buildOptionMatchPredicate(f, opt, effectivePrice);
-            if (!predicate) return;
-            const pipeline = [{ $match: predicate }, { $count: 'count' }];
-            if (isCategoryFilter || !hasScope) {
-              globalBranches[branchKey] = pipeline;
-              branchLookup.set(branchKey, 'global');
-            } else {
-              scopedBranches[branchKey] = pipeline;
-              branchLookup.set(branchKey, 'scoped');
-            }
-          })
-        );
-      })
-    );
+    for (const entry of branchEntries) {
+      const pipeline = [{ $match: entry.predicate }, { $count: 'count' }];
+      if (entry.isCategoryFilter || !hasScope) {
+        globalBranches[entry.branchKey] = pipeline;
+        branchLookup.set(entry.branchKey, 'global');
+      } else {
+        scopedBranches[entry.branchKey] = pipeline;
+        branchLookup.set(entry.branchKey, 'scoped');
+      }
+    }
 
-    const [globalAgg, scopedAgg] = await Promise.all([
+    const [globalAgg, scopedAgg, categoryCounts] = await Promise.all([
       Object.keys(globalBranches).length > 0
         ? Product.aggregate([
             { $match: Product.find(globalFilter).cast(Product) },
@@ -318,12 +383,15 @@ async function attachStorefrontOptionCounts(cleanFilters, queryParams = {}, cate
             { $facet: scopedBranches },
           ])
         : Promise.resolve([{}]),
+      options.includeAllCategories && Array.isArray(options.categories)
+        ? buildCategoryCountsMap(branchEntries, options.categories, baseStorefront)
+        : Promise.resolve(undefined),
     ]);
 
     const globalCounts = globalAgg[0] || {};
     const scopedCounts = scopedAgg[0] || {};
 
-    return cleanFilters.map((f, fIdx) => ({
+    const filters = cleanFilters.map((f, fIdx) => ({
       ...f,
       options: (f.options || []).map((opt, oIdx) => {
         const branchKey = `f_${fIdx}_${oIdx}`;
@@ -335,9 +403,11 @@ async function attachStorefrontOptionCounts(cleanFilters, queryParams = {}, cate
         };
       }),
     }));
+
+    return { filters, categoryCounts };
   } catch (err) {
     console.warn('[FilterService] Failed to compute option counts:', err.message);
-    return cleanFilters;
+    return { filters: cleanFilters, categoryCounts: undefined };
   }
 }
 
@@ -448,6 +518,7 @@ class FilterService {
     }
 
     // 2. Global / Unfiltered response: return all master filters
+    const includeCategoryConfigs = String(queryParams.includeAllCategories || '').toLowerCase() === 'true';
     const globalFilters = allFilters
       .map((f) => {
         const isMasterActive = f.status === 'active' || (f.status !== 'inactive' && f.enabled !== false);
@@ -465,6 +536,16 @@ class FilterService {
           status: isMasterActive ? 'active' : 'inactive',
           enabled: isMasterActive,
           ...(isPriceRangeFilter(f) ? { priceRanges: f.priceRanges || [] } : {}),
+          ...(includeCategoryConfigs
+            ? {
+                categoryConfigs: (f.categoryConfigs || []).map((c) => ({
+                  categoryId: String(c.categoryId),
+                  categorySlug: c.categorySlug || '',
+                  enabled: c.enabled !== false,
+                  customTitle: c.customTitle || '',
+                })),
+              }
+            : {}),
           options: priceRangeOpts || loadedOptions[f.filterId] || loadedOptions[f.key] || [],
         };
       })
@@ -475,60 +556,107 @@ class FilterService {
       categoryName: 'All Categories',
       categorySlug: 'all',
       filters: globalFilters,
+      ...(includeCategoryConfigs ? { _categories: loadedOptions._raw.categories } : {}),
     };
   }
   // ------------------------------- get storefront filters ----------------------------
   async getStorefrontFilters(queryParams = {}) {
-    const result = await this.getFilters(queryParams);
+    const categoryKey = String(
+      queryParams.categoryId || queryParams.category || queryParams.categorySlug || ''
+    )
+      .trim()
+      .toLowerCase();
+    const menuItemKey = String(queryParams.menuItem || '').trim();
+    const includeAllCategories =
+      String(queryParams.includeAllCategories || '').toLowerCase() === 'true' &&
+      !categoryKey &&
+      !menuItemKey;
 
-    // Keep only enabled filters that have valid options (or range filters)
-    const cleanFilters = (result.filters || [])
-      .filter((f) => {
-        if (f.status === 'inactive' || f.enabled === false) return false;
-        if (f.type === 'checkbox' && (!f.options || f.options.length === 0)) return false;
-        return true;
-      })
-      .map((f) => ({
-        id: f.id || f.filterId,
-        filterId: f.filterId || f.id,
-        title: f.title,
-        key: f.key,
-        type: f.type,
-        order: f.order,
-        enabled: true,
-        ...(isPriceRangeFilter(f) ? { priceRanges: f.priceRanges || [] } : {}),
-        options: (f.options || []).map((opt) => ({
-          _id: String(opt._id),
-          name: opt.name || opt.title || opt.value,
-          value: opt.value || opt.name || opt.slug,
-          ...(opt.label ? { label: opt.label } : {}),
-          ...(opt.min !== undefined ? { min: opt.min } : {}),
-          ...(opt.max !== undefined ? { max: opt.max } : {}),
-          ...(opt.slug ? { slug: opt.slug } : {}),
-          ...(opt.weight !== undefined ? { weight: opt.weight } : {}),
-          ...(opt.imageUrl ? { imageUrl: opt.imageUrl } : {}),
-          ...(opt.stoneName ? { stoneName: opt.stoneName } : {}),
-          ...(opt.colorCode ? { colorCode: opt.colorCode } : {}),
-          ...(opt.colorCodeEnd ? { colorCodeEnd: opt.colorCodeEnd } : {}),
-          ...(opt.swatchImage ? { swatchImage: opt.swatchImage } : {}),
-          ...(opt.code ? { code: opt.code } : {}),
-          ...(opt.iconSvg ? { iconSvg: opt.iconSvg } : {}),
-        })),
-      }))
-      .sort((a, b) => a.order - b.order);
+    const cacheKey = JSON.stringify({ categoryKey, menuItemKey, includeAllCategories });
+    const cached = storefrontFiltersCache.get(cacheKey);
+    if (cached && Date.now() < cached.expiresAt) {
+      return cached.data;
+    }
 
-    const filtersWithCounts = await attachStorefrontOptionCounts(
-      cleanFilters,
-      queryParams,
-      result.categoryId
-    );
+    if (pendingStorefrontFilters.has(cacheKey)) {
+      return pendingStorefrontFilters.get(cacheKey);
+    }
 
-    return {
-      categoryId: result.categoryId,
-      categoryName: result.categoryName,
-      categorySlug: result.categorySlug,
-      filters: filtersWithCounts,
-    };
+    const requestPromise = (async () => {
+      const result = await this.getFilters({
+        ...queryParams,
+        ...(includeAllCategories ? { includeAllCategories: 'true' } : {}),
+      });
+
+      // Keep only enabled filters that have valid options (or range filters)
+      const cleanFilters = (result.filters || [])
+        .filter((f) => {
+          if (f.status === 'inactive' || f.enabled === false) return false;
+          if (f.type === 'checkbox' && (!f.options || f.options.length === 0)) return false;
+          return true;
+        })
+        .map((f) => ({
+          id: f.id || f.filterId,
+          filterId: f.filterId || f.id,
+          title: f.title,
+          key: f.key,
+          type: f.type,
+          order: f.order,
+          enabled: true,
+          ...(isPriceRangeFilter(f) ? { priceRanges: f.priceRanges || [] } : {}),
+          ...(includeAllCategories && Array.isArray(f.categoryConfigs)
+            ? { categoryConfigs: f.categoryConfigs }
+            : {}),
+          options: (f.options || []).map((opt) => ({
+            _id: String(opt._id),
+            name: opt.name || opt.title || opt.value,
+            value: opt.value || opt.name || opt.slug,
+            ...(opt.label ? { label: opt.label } : {}),
+            ...(opt.min !== undefined ? { min: opt.min } : {}),
+            ...(opt.max !== undefined ? { max: opt.max } : {}),
+            ...(opt.slug ? { slug: opt.slug } : {}),
+            ...(opt.weight !== undefined ? { weight: opt.weight } : {}),
+            ...(opt.imageUrl ? { imageUrl: opt.imageUrl } : {}),
+            ...(opt.stoneName ? { stoneName: opt.stoneName } : {}),
+            ...(opt.colorCode ? { colorCode: opt.colorCode } : {}),
+            ...(opt.colorCodeEnd ? { colorCodeEnd: opt.colorCodeEnd } : {}),
+            ...(opt.swatchImage ? { swatchImage: opt.swatchImage } : {}),
+            ...(opt.code ? { code: opt.code } : {}),
+            ...(opt.iconSvg ? { iconSvg: opt.iconSvg } : {}),
+          })),
+        }))
+        .sort((a, b) => a.order - b.order);
+
+      const { filters: filtersWithCounts, categoryCounts } = await attachStorefrontOptionCounts(
+        cleanFilters,
+        queryParams,
+        result.categoryId,
+        {
+          includeAllCategories,
+          categories: result._categories,
+        }
+      );
+
+      const payload = {
+        categoryId: result.categoryId,
+        categoryName: result.categoryName,
+        categorySlug: result.categorySlug,
+        filters: filtersWithCounts,
+        ...(categoryCounts ? { categoryCounts } : {}),
+      };
+
+      storefrontFiltersCache.set(cacheKey, {
+        expiresAt: Date.now() + STOREFRONT_FILTERS_CACHE_TTL_MS,
+        data: payload,
+      });
+
+      return payload;
+    })().finally(() => {
+      pendingStorefrontFilters.delete(cacheKey);
+    });
+
+    pendingStorefrontFilters.set(cacheKey, requestPromise);
+    return requestPromise;
   }
   // ------------------------------- get all filters with categories ----------------------------
   async getAllFiltersWithCategories() {
@@ -602,6 +730,7 @@ class FilterService {
 
     filter.categoryConfigs = updatedConfigs;
     await filter.save();
+    invalidateFilterCache();
     return filter;
   }
   // ------------------------------- reorder filters ----------------------------
@@ -625,6 +754,7 @@ class FilterService {
     if (bulkOps.length > 0) {
       await Filter.bulkWrite(bulkOps);
     }
+    invalidateFilterCache();
     return this.getAllFiltersWithCategories();
   }
   // ------------------------------- update filter ----------------------------
@@ -650,9 +780,11 @@ class FilterService {
     if (!filter) {
       throw new ApiError(404, 'Filter not found');
     }
+    invalidateFilterCache();
     return filter;
   }
 }
 
 module.exports = new FilterService();
+module.exports.invalidateFilterCache = invalidateFilterCache;
 

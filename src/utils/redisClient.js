@@ -1,5 +1,6 @@
 const Redis = require('ioredis');
 const { CACHE_TTL, REDIS_URL } = require('../config/constants');
+const { invalidateByPattern } = require('./storefrontCache');
 
 /**
  * Production-ready Redis Client utility.
@@ -316,6 +317,7 @@ class RedisClient {
       if (!pattern) {
         return 0;
       }
+      invalidateByPattern(pattern);
       if (!this.isReady()) {
         const ready = await this.ensureReady();
         if (!ready) return 0;

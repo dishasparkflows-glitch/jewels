@@ -40,24 +40,29 @@ class ThemeController {
   // ------------------------------- update theme ----------------------------
   update = catchAsync(async (req, res) => {
     await themeService.update(req.params.id, req.body, req.user?._id);
+    await redisClient.deleteByPattern('themes:*');
     ApiResponse.success(res, null, 'Theme updated successfully');
   });
 
   // ------------------------------- save theme media ----------------------------
   saveMedia = catchAsync(async (req, res) => {
     const config = await themeService.saveMedia(req.params.id, req.body, req.user?._id);
+    await redisClient.deleteByPattern('themes:*');
     ApiResponse.success(res, config, 'Theme image saved to draft');
   });
 
   // ------------------------------- publish theme ----------------------------
   publish = catchAsync(async (req, res) => {
     const result = await themeService.publish(req.params.id, req.body, req.user?._id);
+    await redisClient.deleteByPattern('themes:*');
     ApiResponse.success(res, result, result.scheduled ? 'Theme scheduled successfully' : 'Theme published successfully');
   });
 
   // ------------------------------- remove theme ----------------------------
   remove = catchAsync(async (req, res) => {
-    ApiResponse.success(res, await themeService.remove(req.params.id, req.user?._id), 'Theme deleted successfully');
+    const result = await themeService.remove(req.params.id, req.user?._id);
+    await redisClient.deleteByPattern('themes:*');
+    ApiResponse.success(res, result, 'Theme deleted successfully');
   });
 }
 

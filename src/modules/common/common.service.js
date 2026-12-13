@@ -1,3 +1,4 @@
+const mongoose = require('mongoose');
 const settingService = require('../setting/setting.service');
 const categoryService = require('../category/category.service');
 const themeService = require('../theme/theme.service');
@@ -8,9 +9,74 @@ const featuredInService = require('../featuredIn/featuredIn.service');
 const happyClientService = require('../happyClient/happyClient.service');
 const gemstoneTypeService = require('../gemstoneType/gemstoneType.service');
 const gemstoneShapeService = require('../gemstoneShape/gemstoneShape.service');
+const storeService = require('../store/store.service');
 const Setting = require('../setting/setting.model');
 const Product = require('../product/product.model');
 const ApiError = require('../../utils/ApiError');
+const { escapeRegex } = require('../../utils/string');
+const { registerCacheInvalidator } = require('../../utils/storefrontCache');
+
+const BOOTSTRAP_CACHE_TTL_MS = 2 * 60 * 1000;
+let bootstrapCache = null;
+let pendingStaticBootstrap = null;
+
+function invalidateBootstrapCache() {
+  bootstrapCache = null;
+  pendingStaticBootstrap = null;
+}
+
+registerCacheInvalidator('bootstrap', invalidateBootstrapCache);
+
+async function attachGemstoneProductCounts(rawGemstoneTypes) {
+  if (!Array.isArray(rawGemstoneTypes) || rawGemstoneTypes.length === 0) {
+    return [];
+  }
+
+  const facetBranches = {};
+  rawGemstoneTypes.forEach((gt, idx) => {
+    const orClauses = [];
+    if (gt?._id && mongoose.isValidObjectId(gt._id)) {
+      orClauses.push({ gemstoneTypeIds: new mongoose.Types.ObjectId(String(gt._id)) });
+    }
+    const name = String(gt?.name || '').trim();
+    if (name) {
+      const regex = new RegExp(escapeRegex(name), 'i');
+      orClauses.push(
+        { gemstone: regex },
+        { 'specifications.gemstone': regex },
+        { 'basicInfo.title': regex },
+        { 'basicInfo.description': regex }
+      );
+    }
+    if (orClauses.length > 0) {
+      facetBranches[`gt_${idx}`] = [
+        { $match: orClauses.length === 1 ? orClauses[0] : { $or: orClauses } },
+        { $count: 'count' },
+      ];
+    }
+  });
+
+  if (Object.keys(facetBranches).length === 0) {
+    return rawGemstoneTypes.map((gt) => ({ ...gt, productCount: 0 }));
+  }
+
+  const [agg] = await Product.aggregate([
+    {
+      $match: {
+        'meta.deletedAt': null,
+        status: 'approved',
+        'visibility.web': true,
+      },
+    },
+    { $facet: facetBranches },
+  ]);
+
+  const counts = agg || {};
+  return rawGemstoneTypes.map((gt, idx) => ({
+    ...gt,
+    productCount: counts[`gt_${idx}`]?.[0]?.count ?? 0,
+  }));
+}
 
 const ORDER_MODEL_REGISTRY = [
   {
@@ -153,6 +219,7 @@ class CommonService {
    * settings, navigation, categories, banners, or themes change.
    */
   async bumpRevision() {
+    invalidateBootstrapCache();
     return 1;
   }
 
@@ -176,106 +243,130 @@ class CommonService {
   }
 
   /**
-   * Aggregates all storefront initialization data into a single fast payload.
-   * Runs queries in parallel.
+   * Loads and caches shared storefront initialization data (settings, navigation, theme,
+   * lookup lists, gemstone counts, stores) without per-request user/IP state.
    */
-  async getBootstrapData(req = null) {
-    const [settingsRes, categoriesRes, configRes, instaRes, reviewRes, currencyRes, defaultCurrencyRes, featuredInRes, happyClientsRes, gemstoneTypesRes, gemstoneShapesRes] = await Promise.allSettled([
-      settingService.getLookup(),
-      categoryService.getNavigation(),
-      themeService.getPublicConfig(),
-      instagramPostService.getLookup(),
-      reviewService.getAll({ status: 'approved', limit: 20 }),
-      currencyService.getLookup(),
-      currencyService.resolveDefaultCurrency(req),
-      featuredInService.getLookup(),
-      happyClientService.getLookup(),
-      gemstoneTypeService.getLookup(),
-      gemstoneShapeService.getLookup(),
-    ]);
-
-    const settings = settingsRes.status === 'fulfilled' && settingsRes.value ? settingsRes.value : {};
-    const categories = categoriesRes.status === 'fulfilled' ? (categoriesRes.value || []) : [];
-    const websiteConfig = configRes.status === 'fulfilled' ? configRes.value : null;
-    const instagramPosts = instaRes.status === 'fulfilled' && Array.isArray(instaRes.value) ? instaRes.value : [];
-    const reviews = reviewRes.status === 'fulfilled' && Array.isArray(reviewRes.value?.items)
-      ? reviewRes.value.items
-      : [];
-    const reviewsTotal = reviewRes.status === 'fulfilled'
-      ? Number(reviewRes.value?.pagination?.totalDocs) || reviews.length
-      : 0;
-    const currencies = currencyRes.status === 'fulfilled' && Array.isArray(currencyRes.value)
-      ? currencyRes.value
-      : [];
-    const defaultCurrency = defaultCurrencyRes.status === 'fulfilled' && defaultCurrencyRes.value
-      ? defaultCurrencyRes.value
-      : currencyService.FALLBACK_INR_CURRENCY;
-    const featuredIn = featuredInRes.status === 'fulfilled' && Array.isArray(featuredInRes.value)
-      ? featuredInRes.value
-      : [];
-    const happyClients = happyClientsRes.status === 'fulfilled' && Array.isArray(happyClientsRes.value)
-      ? happyClientsRes.value
-      : [];
-    const rawGemstoneTypes = gemstoneTypesRes.status === 'fulfilled' && Array.isArray(gemstoneTypesRes.value)
-      ? gemstoneTypesRes.value
-      : [];
-
-    let gemstoneTypes = rawGemstoneTypes;
-    if (rawGemstoneTypes.length > 0) {
-      try {
-        const storefrontProducts = await Product.find({
-          'meta.deletedAt': null,
-          status: 'approved',
-          'visibility.web': true,
-        })
-          .select('gemstoneTypeIds gemstone specifications.gemstone basicInfo.title basicInfo.description')
-          .lean();
-
-        gemstoneTypes = rawGemstoneTypes.map((gt) => {
-          const gtId = String(gt._id || '');
-          const nameLower = String(gt.name || '').trim().toLowerCase();
-          let count = 0;
-          for (const p of storefrontProducts) {
-            const matchedId =
-              Array.isArray(p.gemstoneTypeIds) &&
-              p.gemstoneTypeIds.some((id) => String(id) === gtId);
-            if (matchedId) {
-              count += 1;
-              continue;
-            }
-            const hay = `${p.gemstone || ''} ${p.specifications?.gemstone || ''} ${p.basicInfo?.title || ''} ${p.basicInfo?.description || ''}`.toLowerCase();
-            if (nameLower && hay.includes(nameLower)) {
-              count += 1;
-            }
-          }
-          return { ...gt, productCount: count };
-        });
-      } catch (_) {
-        gemstoneTypes = rawGemstoneTypes;
-      }
+  async getStaticBootstrapData() {
+    if (bootstrapCache && Date.now() < bootstrapCache.expiresAt) {
+      return bootstrapCache.data;
+    }
+    if (pendingStaticBootstrap) {
+      return pendingStaticBootstrap;
     }
 
-    const gemstoneShapes = gemstoneShapesRes.status === 'fulfilled' && Array.isArray(gemstoneShapesRes.value)
-      ? gemstoneShapesRes.value
-      : [];
+    pendingStaticBootstrap = (async () => {
+      const [
+        settingsRes,
+        categoriesRes,
+        configRes,
+        instaRes,
+        reviewRes,
+        currencyRes,
+        featuredInRes,
+        happyClientsRes,
+        gemstoneTypesRes,
+        gemstoneShapesRes,
+        storesRes,
+        revisionDoc,
+      ] = await Promise.allSettled([
+        settingService.getLookup(),
+        categoryService.getNavigation(),
+        themeService.getPublicConfig(),
+        instagramPostService.getLookup(),
+        reviewService.getAll({ status: 'approved', limit: 20 }),
+        currencyService.getLookup(),
+        featuredInService.getLookup(),
+        happyClientService.getLookup(),
+        gemstoneTypeService.getLookup(),
+        gemstoneShapeService.getLookup(),
+        storeService.getLookup(),
+        this.getRevision(),
+      ]);
 
-    const revisionDoc = await this.getRevision();
-    const masterRevision = Math.max(revisionDoc.revision || 0, websiteConfig?.revision || 0);
+      const settings = settingsRes.status === 'fulfilled' && settingsRes.value ? settingsRes.value : {};
+      const categories = categoriesRes.status === 'fulfilled' ? (categoriesRes.value || []) : [];
+      const websiteConfig = configRes.status === 'fulfilled' ? configRes.value : null;
+      const instagramPosts = instaRes.status === 'fulfilled' && Array.isArray(instaRes.value) ? instaRes.value : [];
+      const reviews = reviewRes.status === 'fulfilled' && Array.isArray(reviewRes.value?.items)
+        ? reviewRes.value.items
+        : [];
+      const reviewsTotal = reviewRes.status === 'fulfilled'
+        ? Number(reviewRes.value?.pagination?.totalDocs) || reviews.length
+        : 0;
+      const currencies = currencyRes.status === 'fulfilled' && Array.isArray(currencyRes.value)
+        ? currencyRes.value
+        : [];
+      const featuredIn = featuredInRes.status === 'fulfilled' && Array.isArray(featuredInRes.value)
+        ? featuredInRes.value
+        : [];
+      const happyClients = happyClientsRes.status === 'fulfilled' && Array.isArray(happyClientsRes.value)
+        ? happyClientsRes.value
+        : [];
+      const rawGemstoneTypes = gemstoneTypesRes.status === 'fulfilled' && Array.isArray(gemstoneTypesRes.value)
+        ? gemstoneTypesRes.value
+        : [];
+
+      let gemstoneTypes = rawGemstoneTypes;
+      if (rawGemstoneTypes.length > 0) {
+        try {
+          gemstoneTypes = await attachGemstoneProductCounts(rawGemstoneTypes);
+        } catch (_) {
+          gemstoneTypes = rawGemstoneTypes;
+        }
+      }
+
+      const gemstoneShapes = gemstoneShapesRes.status === 'fulfilled' && Array.isArray(gemstoneShapesRes.value)
+        ? gemstoneShapesRes.value
+        : [];
+      const stores = storesRes.status === 'fulfilled' && Array.isArray(storesRes.value)
+        ? storesRes.value
+        : [];
+
+      const resolvedRevision = revisionDoc.status === 'fulfilled' && revisionDoc.value ? revisionDoc.value : { revision: 0 };
+      const masterRevision = Math.max(resolvedRevision.revision || 0, websiteConfig?.revision || 0);
+
+      const staticData = {
+        revision: masterRevision,
+        settings,
+        categories,
+        websiteConfig,
+        instagramPosts,
+        reviews,
+        reviewsTotal,
+        currencies,
+        featuredIn,
+        happyClients,
+        gemstoneTypes,
+        gemstoneShapes,
+        stores,
+      };
+
+      bootstrapCache = {
+        expiresAt: Date.now() + BOOTSTRAP_CACHE_TTL_MS,
+        data: staticData,
+      };
+
+      return staticData;
+    })().finally(() => {
+      pendingStaticBootstrap = null;
+    });
+
+    return pendingStaticBootstrap;
+  }
+
+  /**
+   * Aggregates all storefront initialization data into a single fast payload.
+   * Uses cached static data and resolves defaultCurrency per request without extra DB queries.
+   */
+  async getBootstrapData(req = null) {
+    const staticData = await this.getStaticBootstrapData();
+    const defaultCurrency = await currencyService
+      .resolveDefaultCurrency(req, { activeCurrencies: staticData.currencies })
+      .catch(() => currencyService.FALLBACK_INR_CURRENCY);
 
     return {
-      revision: masterRevision,
-      settings,
-      categories,
-      websiteConfig,
-      instagramPosts,
-      reviews,
-      reviewsTotal,
-      currencies,
+      ...staticData,
       defaultCurrency,
-      featuredIn,
-      happyClients,
-      gemstoneTypes,
-      gemstoneShapes,
     };
   }
 
@@ -312,3 +403,4 @@ class CommonService {
 }
 
 module.exports = new CommonService();
+module.exports.invalidateBootstrapCache = invalidateBootstrapCache;

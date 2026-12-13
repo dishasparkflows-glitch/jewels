@@ -1,4 +1,5 @@
 const express = require('express');
+const compression = require('compression');
 const cors = require('cors');
 const helmet = require('helmet');
 const morgan = require('morgan');
@@ -49,6 +50,7 @@ app.use(cors({
 }));
 app.use(express.json({ limit: '10mb', verify: (req, res, buf) => { req.rawBody = buf; } }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+app.use(compression());
 
 // ─── Logging ───────────────────────────────────────────────────
 if (NODE_ENV === 'development') {

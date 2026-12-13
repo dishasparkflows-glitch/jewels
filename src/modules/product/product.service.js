@@ -8,6 +8,7 @@ const productGroupService = require('../productGroup/productGroup.service');
 const HomeSection = require('../homeSection/homeSection.model');
 const Review = require('../review/review.model');
 const ApiError = require('../../utils/ApiError');
+const { invalidateCaches } = require('../../utils/storefrontCache');
 const { getRequestContext } = require('../../utils/context');
 const { getPagination, getPaginationMeta } = require('../../utils/pagination');
 const { escapeRegex, parseCsvList } = require('../../utils/string');
@@ -329,6 +330,7 @@ class ProductService {
     this._lastPricingRefreshAt = 0;
     this._certCache = null;
     this._vtoCache = null;
+    invalidateCaches('bootstrap', 'filters');
   }
 
   async _getCachedVtoMap() {

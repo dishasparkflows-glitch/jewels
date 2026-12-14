@@ -7,6 +7,7 @@ const { authenticate } = require('../../middleware/auth.middleware');
 router.post('/check-availability', authController.checkAvailability);
 router.post('/register', authController.register);
 router.post('/login', authController.login);
+router.get('/google/config', authController.getGoogleConfig);
 router.post('/google', authController.googleLogin);
 router.post('/forgot-password', authController.requestPasswordReset);
 router.post('/reset-password', authController.resetPassword);

@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 const ApiError = require('../../utils/ApiError');
 const { publicUrl } = require('../../utils/media');
+const { getTenantR2Config } = require('../../utils/tenantCredentials');
 const { Theme } = require('./theme.model');
 const Banner = require('../banner/banner.model');
 const Category = require('../category/category.model');
@@ -81,7 +82,8 @@ async function save(themeId, body, actorId) {
     throw new ApiError(400, 'Invalid theme upload key');
   }
 
-  const url = publicUrl(key);
+  const { publicDomain } = await getTenantR2Config();
+  const url = publicUrl(key, publicDomain);
   let galleryDoc = await Gallery.findOne({ 'image.key': key, 'meta.deletedAt': null });
   if (!galleryDoc) {
     galleryDoc = await Gallery.create({

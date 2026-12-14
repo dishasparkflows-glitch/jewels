@@ -1,11 +1,10 @@
-const path = require('path');
-const fs = require('fs');
+const crypto = require('crypto');
 const mongoose = require('mongoose');
 const { BetaAnalyticsDataClient } = require('@google-analytics/data');
 const { GoogleAuth } = require('google-auth-library');
-const { GOOGLE } = require('../../config/constants');
 const ApiError = require('../../utils/ApiError');
 const { getRequestContext } = require('../../utils/context');
+const { getTenantGa4Config } = require('../../utils/tenantCredentials');
 
 const Product = require('../product/product.model');
 const User = require('../user/user.model');
@@ -160,81 +159,59 @@ function formatGaDate(dateStr) {
 class AnalyticsService {
   // ------------------------------- constructor ----------------------------
   constructor() {
-    this.client = null;
-    this.clientKeyPath = null;
+    this.clientCache = new Map();
   }
 
   // ------------------------------- get analytics config ----------------------------
-  getAnalyticsConfig() {
-    const propertyId = (GOOGLE.GA4_PROPERTY_ID || '').trim();
+  async getAnalyticsConfig() {
+    const { propertyId: rawPropertyId, serviceAccountKey } = await getTenantGa4Config();
+    const propertyId = (rawPropertyId || '').trim();
 
-    const candidateFiles = [
-      path.join(__dirname, '../../config/firebase-service-account.json'),
-      path.join(__dirname, '../../config/service-account.json'),
-    ];
-
-    for (const keyPath of candidateFiles) {
-      if (fs.existsSync(keyPath)) {
-        try {
-          const stats = fs.statSync(keyPath);
-          if (stats.size > 0) {
-            return {
-              propertyId,
-              clientOptions: { keyFilename: keyPath },
-              keyFile: keyPath,
-              source: path.basename(keyPath),
-              configured: true,
-            };
-          }
-        } catch {}
-      }
-    }
-
-    if (GOOGLE.GA_SERVICE_ACCOUNT_KEY) {
+    if (serviceAccountKey) {
       try {
-        const credentials = JSON.parse(GOOGLE.GA_SERVICE_ACCOUNT_KEY);
+        const credentials = JSON.parse(serviceAccountKey);
         return {
           propertyId,
           clientOptions: { credentials },
-          keyFile: null,
-          source: 'GA_SERVICE_ACCOUNT_KEY (env)',
-          configured: true,
+          rawKey: serviceAccountKey,
+          source: 'setting',
+          configured: Boolean(propertyId && credentials),
         };
       } catch (err) {
-        console.warn('[AnalyticsService] Failed to parse GA_SERVICE_ACCOUNT_KEY JSON:', err.message);
+        console.warn('[AnalyticsService] Failed to parse tenant GA4 serviceAccountKey JSON:', err.message);
       }
     }
 
     return {
       propertyId,
       clientOptions: null,
-      keyFile: null,
+      rawKey: '',
       source: 'none',
       configured: false,
     };
   }
 
   // ------------------------------- get analytics client ----------------------------
-  getClient() {
-    const config = this.getAnalyticsConfig();
+  async getClient() {
+    const config = await this.getAnalyticsConfig();
     if (!config.configured || !config.clientOptions) {
-      this.client = null;
-      this.clientKeyPath = null;
       return null;
     }
 
-    const keyPath = config.clientOptions.keyFilename || 'inline';
-    if (this.client && this.clientKeyPath === keyPath) {
-      return this.client;
+    const scope = String(getRequestContext('tenantId') || 'master');
+    const keyHash = crypto.createHash('sha256').update(config.rawKey || '').digest('hex').slice(0, 16);
+    const cacheKey = `${scope}::${config.propertyId}::${keyHash}`;
+
+    if (this.clientCache.has(cacheKey)) {
+      return this.clientCache.get(cacheKey);
     }
 
     try {
-      this.client = new BetaAnalyticsDataClient(config.clientOptions);
-      this.clientKeyPath = keyPath;
-      return this.client;
+      const client = new BetaAnalyticsDataClient(config.clientOptions);
+      this.clientCache.set(cacheKey, client);
+      return client;
     } catch (err) {
       console.error('[AnalyticsService] Failed to initialize BetaAnalyticsDataClient:', err.message);
-      this.client = null;
       return null;
     }
   }
@@ -406,8 +383,8 @@ class AnalyticsService {
     const cached = getCachedReport(cacheKey);
     if (cached) return cached;
 
-    const config = this.getAnalyticsConfig();
-    const client = this.getClient();
+    const config = await this.getAnalyticsConfig();
+    const client = await this.getClient();
 
     if (!client) {
       return this.getDatabaseOverview(start, end);
@@ -597,8 +574,8 @@ class AnalyticsService {
       if (cached) return cached;
     }
 
-    const client = this.getClient();
-    const config = this.getAnalyticsConfig();
+    const client = await this.getClient();
+    const config = await this.getAnalyticsConfig();
 
     if (!client || !config.propertyId) {
       return this.getDatabaseCartReport({ startDate: start, endDate: end, limit: parsedLimit, offset: parsedOffset, sortBy, order });
@@ -734,8 +711,8 @@ class AnalyticsService {
       if (cached) return cached;
     }
 
-    const client = this.getClient();
-    const config = this.getAnalyticsConfig();
+    const client = await this.getClient();
+    const config = await this.getAnalyticsConfig();
 
     if (!client || !config.propertyId) {
       return this.getDatabaseWishlistReport({ startDate: start, endDate: end, limit: parsedLimit, offset: parsedOffset, sortBy, order });
@@ -841,15 +818,15 @@ class AnalyticsService {
 
   // ------------------------------- test analytics connection ----------------------------
   async testAnalyticsConnection() {
-    const config = this.getAnalyticsConfig();
-    const client = this.getClient();
+    const config = await this.getAnalyticsConfig();
+    const client = await this.getClient();
 
     if (!config.configured || !client) {
       return {
         success: false,
         configured: false,
         propertyId: config.propertyId,
-        message: 'Google Analytics credentials not found. Please provide service-account.json or GA_SERVICE_ACCOUNT_KEY.',
+        message: 'Google Analytics credentials not configured in Setting for this tenant.',
       };
     }
 
@@ -880,13 +857,13 @@ class AnalyticsService {
 
   // ------------------------------- get google access token ----------------------------
   async getGoogleAccessToken() {
-    const config = this.getAnalyticsConfig();
-    if (!config.keyFile) {
-      throw new ApiError(400, 'Service account key file not configured on server.');
+    const config = await this.getAnalyticsConfig();
+    if (!config.clientOptions?.credentials) {
+      throw new ApiError(400, 'Google Analytics service account credentials not configured in Setting for this tenant.');
     }
 
     const auth = new GoogleAuth({
-      keyFile: config.keyFile,
+      credentials: config.clientOptions.credentials,
       scopes: ['https://www.googleapis.com/auth/analytics.readonly'],
     });
 
@@ -901,7 +878,7 @@ class AnalyticsService {
 
   // ------------------------------- get analytics status ----------------------------
   async getStatus() {
-    const config = this.getAnalyticsConfig();
+    const config = await this.getAnalyticsConfig();
     return {
       configured: config.configured,
       propertyId: config.propertyId,
@@ -922,8 +899,8 @@ class AnalyticsService {
     order = 'desc',
     refresh = false,
   } = {}) {
-    const client = this.getClient();
-    const config = this.getAnalyticsConfig();
+    const client = await this.getClient();
+    const config = await this.getAnalyticsConfig();
 
     if (!client || !config.propertyId) {
       return this.getDatabaseViewsReport({ startDate, endDate, limit, offset, sortBy, order });
@@ -1194,7 +1171,7 @@ class AnalyticsService {
 
   // ------------------------------- get database overview ----------------------------
   async getDatabaseOverview(startDate, endDate) {
-    const config = this.getAnalyticsConfig();
+    const config = await this.getAnalyticsConfig();
     try {
       const [totalUsers, cartAgg, wishlistAgg] = await Promise.all([
         User.countDocuments({ 'meta.deletedAt': null }),

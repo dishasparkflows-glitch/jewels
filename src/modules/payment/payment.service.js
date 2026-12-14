@@ -2,31 +2,18 @@ const Order = require('../order/order.model');
 const providersRegistry = require('./providers');
 const ApiError = require('../../utils/ApiError');
 const { getTestPaymentPhoneNumbers, isTestPaymentUser } = require('../../utils/testPaymentUtils');
-const { PAYMENT_PROVIDER } = require('../../config/constants');
+const { getTenantPaymentConfig } = require('../../utils/tenantCredentials');
 
 class PaymentService {
   // ------------------------------- get payment config ----------------------------
   async getPaymentConfig() {
-    let defaultGateway = 'razorpay';
-    try {
-      const Setting = require('../setting/setting.model');
-      const setting = await Setting.findOne({ 'meta.deletedAt': null })
-        .select('paymentProvider')
-        .lean();
-      if (setting?.paymentProvider) {
-        defaultGateway = setting.paymentProvider.toLowerCase();
-      } else if (PAYMENT_PROVIDER) {
-        defaultGateway = PAYMENT_PROVIDER.toLowerCase();
-      }
-    } catch {
-      defaultGateway = (
-        PAYMENT_PROVIDER || 'razorpay'
-      ).toLowerCase();
-    }
+    const tenantPayment = await getTenantPaymentConfig();
+    const defaultGateway = (tenantPayment.activeProvider || 'razorpay').toLowerCase();
 
-    const activeProviders = providersRegistry
-      .getActiveProviders()
-      .map((p) => p.getPublicConfig());
+    const activeProviderInstances = await providersRegistry.getActiveProviders();
+    const activeProviders = await Promise.all(
+      activeProviderInstances.map((p) => p.getPublicConfig())
+    );
 
     return {
       defaultProvider: defaultGateway,
@@ -77,11 +64,12 @@ class PaymentService {
       return { provider: 'none', status: 'paid', order: orderDoc };
     }
 
-    // Resolve provider instance from registry
+    // Resolve provider instance from registry using tenant setting
+    const tenantPayment = await getTenantPaymentConfig();
     const chosenProviderName =
       provider ||
       orderDoc.payment?.provider ||
-      PAYMENT_PROVIDER ||
+      tenantPayment.activeProvider ||
       'razorpay';
     const providerInstance = providersRegistry.getProvider(chosenProviderName);
 

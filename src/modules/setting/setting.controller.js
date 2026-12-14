@@ -24,6 +24,23 @@ class SettingController {
     await commonService.bumpRevision();
     ApiResponse.success(res, settings, 'System settings updated successfully');
   });
+
+  // ------------------------------- unlock encrypted credentials ----------------------------
+  unlockCredentials = catchAsync(async (req, res) => {
+    const result = await settingService.unlockCredentialsVault(req.body?.adminSecret);
+    ApiResponse.success(res, result, 'Encrypted credentials vault unlocked');
+  });
+
+  // ------------------------------- update encrypted credentials ----------------------------
+  updateCredentials = catchAsync(async (req, res) => {
+    const result = await settingService.updateEncryptedCredentials({
+      adminSecret: req.body?.adminSecret,
+      vault: req.body?.vault,
+    });
+    await redisClient.deleteByPattern('settings:*');
+    await commonService.bumpRevision();
+    ApiResponse.success(res, result, 'Credentials encrypted and saved successfully');
+  });
 }
 
 module.exports = new SettingController();

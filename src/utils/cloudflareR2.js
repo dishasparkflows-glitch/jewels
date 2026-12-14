@@ -2,31 +2,48 @@ const { S3Client, PutObjectCommand, DeleteObjectCommand, GetObjectCommand, HeadO
 const { getSignedUrl } = require('@aws-sdk/s3-request-presigner');
 const { publicUrl, extractKey } = require('./media');
 const { generateR2ObjectKey } = require('./r2UploadHelper');
-const { CLOUDFLARE_R2 } = require('../config/constants');
+const { getTenantR2Config } = require('./tenantCredentials');
 
 class CloudflareR2Service {
   constructor() {
-    this.accountId = CLOUDFLARE_R2.ACCOUNT_ID;
-    this.accessKeyId = CLOUDFLARE_R2.ACCESS_KEY_ID;
-    this.secretAccessKey = CLOUDFLARE_R2.SECRET_ACCESS_KEY;
-    this.bucketName = CLOUDFLARE_R2.BUCKET_NAME;
-    this.publicDomain = CLOUDFLARE_R2.PUBLIC_DOMAIN;
-    const endpoint =
-      CLOUDFLARE_R2.ENDPOINT ||
-      (this.accountId ? `https://${this.accountId}.r2.cloudflarestorage.com` : undefined);
+    this.clientCache = new Map();
+  }
 
-    this.client = new S3Client({
+  _getOrCreateClient({ endpoint, accessKeyId, secretAccessKey }) {
+    const cacheKey = `${endpoint}::${accessKeyId}::${secretAccessKey}`;
+    if (this.clientCache.has(cacheKey)) {
+      return this.clientCache.get(cacheKey);
+    }
+    const client = new S3Client({
       region: 'auto',
       endpoint,
       credentials: {
-        accessKeyId: this.accessKeyId,
-        secretAccessKey: this.secretAccessKey,
+        accessKeyId,
+        secretAccessKey,
       },
     });
+    this.clientCache.set(cacheKey, client);
+    return client;
+  }
+
+  async getTenantContext() {
+    const cfg = await getTenantR2Config();
+    if (!cfg.accessKeyId || !cfg.secretAccessKey || !cfg.bucketName || !cfg.endpoint) {
+      throw new Error('Cloudflare R2 credentials are not configured for this tenant.');
+    }
+    return {
+      ...cfg,
+      client: this._getOrCreateClient({
+        endpoint: cfg.endpoint,
+        accessKeyId: cfg.accessKeyId,
+        secretAccessKey: cfg.secretAccessKey,
+      }),
+    };
   }
 
   // ------------------------------- generate presigned put url ----------------------------
   async getPresignedPutUrl({ module: rawModule, folder, contentType, filename, productId, subfolder, expiresIn = 3600 }) {
+    const { client, bucketName, publicDomain } = await this.getTenantContext();
     const { key, contentType: validatedContentType } = generateR2ObjectKey({
       module: rawModule || folder,
       contentType,
@@ -35,14 +52,14 @@ class CloudflareR2Service {
       subfolder,
     });
 
-    const fileUrl = publicUrl(key);
+    const fileUrl = publicUrl(key, publicDomain);
     const command = new PutObjectCommand({
-      Bucket: this.bucketName,
+      Bucket: bucketName,
       Key: key,
       ContentType: validatedContentType,
     });
 
-    const uploadUrl = await getSignedUrl(this.client, command, { expiresIn });
+    const uploadUrl = await getSignedUrl(client, command, { expiresIn });
 
     return {
       uploadUrl,
@@ -54,19 +71,19 @@ class CloudflareR2Service {
 
   // ------------------------------- upload buffer directly to R2 ----------------------------
   async uploadBuffer(buffer, filename, folder = 'OrnateProducts', contentType = 'image/jpeg') {
+    const { client, bucketName, publicDomain } = await this.getTenantContext();
     const cleanFilename = (filename || 'asset.jpg').replace(/[^a-zA-Z0-9.-]/g, '_');
     const key = `${folder}/${Date.now()}-${cleanFilename}`;
 
-    const fileUrl = publicUrl(key);
+    const fileUrl = publicUrl(key, publicDomain);
     const command = new PutObjectCommand({
-      Bucket: this.bucketName,
+      Bucket: bucketName,
       Key: key,
       Body: buffer,
       ContentType: contentType,
     });
 
-    await this.client.send(command);
-
+    await client.send(command);
 
     return {
       url: fileUrl,
@@ -77,37 +94,39 @@ class CloudflareR2Service {
   // ------------------------------- delete file from R2 ----------------------------
   async deleteFile(key) {
     if (!key) return;
-    const cleanKey = this.extractKey(key);
+    const { client, bucketName, publicDomain } = await this.getTenantContext();
+    const cleanKey = this.extractKey(key, { bucketName, publicDomain });
     if (!cleanKey) return;
 
     try {
-      await this.client.send(
+      await client.send(
         new DeleteObjectCommand({
-          Bucket: this.bucketName,
+          Bucket: bucketName,
           Key: cleanKey,
         })
       );
-      console.log(`[Cloudflare R2] Successfully deleted object "${cleanKey}" from bucket "${this.bucketName}"`);
+      console.log(`[Cloudflare R2] Successfully deleted object "${cleanKey}" from bucket "${bucketName}"`);
     } catch (err) {
-      console.error(`[Cloudflare R2] Failed to delete object "${cleanKey}" from bucket "${this.bucketName}":`, err.message);
+      console.error(`[Cloudflare R2] Failed to delete object "${cleanKey}" from bucket "${bucketName}":`, err.message);
       throw err;
     }
   }
 
   // ------------------------------- extract clean R2 key from string or URL ----------------------------
-  extractKey(input) {
-    return extractKey(input, { bucketName: this.bucketName });
+  extractKey(input, options = {}) {
+    return extractKey(input, { bucketName: options.bucketName, publicDomain: options.publicDomain });
   }
 
   // ------------------------------- get file metadata & size from R2 ----------------------------
   async getFileMetadata(keyOrUrl) {
-    const key = this.extractKey(keyOrUrl);
+    const { client, bucketName, publicDomain } = await this.getTenantContext();
+    const key = this.extractKey(keyOrUrl, { bucketName, publicDomain });
     if (!key) return null;
 
     try {
-      const data = await this.client.send(
+      const data = await client.send(
         new HeadObjectCommand({
-          Bucket: this.bucketName,
+          Bucket: bucketName,
           Key: key,
         })
       );
@@ -140,7 +159,8 @@ class CloudflareR2Service {
   }
 
   async getFile(key) {
-    return this.client.send(new GetObjectCommand({ Bucket: this.bucketName, Key: key }));
+    const { client, bucketName } = await this.getTenantContext();
+    return client.send(new GetObjectCommand({ Bucket: bucketName, Key: key }));
   }
 }
 

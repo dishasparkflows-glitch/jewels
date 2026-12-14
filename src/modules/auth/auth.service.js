@@ -11,6 +11,7 @@ const notificationService = require('../notification/notification.service');
 const { enqueueEmail } = require('../../queues/notification.queue');
 const { getPasswordResetHtml } = require('../../template');
 const { getRequestContext } = require('../../utils/context');
+const { getTenantGoogleOAuthConfig } = require('../../utils/tenantCredentials');
 
 class AuthService {
   // ------------------------------- notify admins on customer registration ----------------------------
@@ -275,7 +276,20 @@ class AuthService {
   }
 
   // ------------------------------- Google sign-in ----------------------------
+  async getGooglePublicConfig() {
+    const { clientId } = await getTenantGoogleOAuthConfig();
+    return {
+      enabled: Boolean(clientId),
+      clientId: clientId || '',
+    };
+  }
+
   async googleLogin(credential) {
+    const { clientId } = await getTenantGoogleOAuthConfig();
+    if (!clientId) {
+      throw new ApiError(400, 'Google OAuth is not configured for this store');
+    }
+
     let payload;
     try {
       const ticket = await new OAuth2Client(clientId).verifyIdToken({

@@ -12,5 +12,7 @@ router.get('/lookup', settingController.getLookup);
 router.use(authenticate, authorize(ROLES.SUPER_ADMIN, ROLES.ADMIN));
 
 router.put('/', settingController.updateSettings);
+router.post('/credentials/unlock', settingController.unlockCredentials);
+router.put('/credentials', settingController.updateCredentials);
 
 module.exports = router;

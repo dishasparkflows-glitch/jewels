@@ -1,16 +1,15 @@
 const axios = require('axios');
 const mongoose = require('mongoose');
-const { ORNATE } = require('../../config/constants');
+const { getRequestContext } = require('../../utils/context');
+const { getTenantOrnateConfig } = require('../../utils/tenantCredentials');
 
-const ORNATE_BASE_URL = ORNATE.BASE_URL;
-const ORNATE_USERNAME = ORNATE.USERNAME;
-const ORNATE_PASSWORD = ORNATE.PASSWORD;
-const ORNATE_TIMEOUT = Number(ORNATE.TIMEOUT);
-
-// ------------------------------- session & token cache ----------------------------
+// ------------------------------- session & token cache (tenant-scoped) ----------------------------
 let lastSessionId = '0';
-let cachedOrnateToken = null;
-let tokenExpiry = 0;
+const ornateTokenCache = new Map();
+
+function getTenantScopeKey() {
+  return String(getRequestContext('tenantId') || 'master');
+}
 
 // ------------------------------- get last session id ----------------------------
 function getLastSessionId() {
@@ -24,38 +23,46 @@ function setLastSessionId(id) {
 
 // ------------------------------- clear cached ornate token ----------------------------
 function clearCachedOrnateToken() {
-  cachedOrnateToken = null;
-  tokenExpiry = 0;
+  ornateTokenCache.delete(getTenantScopeKey());
 }
 
 // ------------------------------- get ornate token ----------------------------
 async function getOrnateToken(forceRefresh = false) {
   const now = Date.now();
+  const scopeKey = getTenantScopeKey();
+  const cached = ornateTokenCache.get(scopeKey);
 
-  if (!forceRefresh && cachedOrnateToken && now < tokenExpiry) {
-    return cachedOrnateToken;
+  if (!forceRefresh && cached && now < cached.expiresAt) {
+    return cached.token;
+  }
+
+  const { baseUrl, username, password, timeout } = await getTenantOrnateConfig();
+  if (!baseUrl || !username || !password) {
+    throw new Error('Ornate ERP credentials are not configured in Setting for this tenant.');
   }
 
   try {
     const response = await axios.post(
-      `${ORNATE_BASE_URL}/GenerateToken_API`,
+      `${baseUrl}/GenerateToken_API`,
       {
         Token: [
           {
-            UserName: ORNATE_USERNAME,
-            Password: ORNATE_PASSWORD,
+            UserName: username,
+            Password: password,
           },
         ],
       },
-      { headers: { 'Content-Type': 'application/json' }, timeout: ORNATE_TIMEOUT }
+      { headers: { 'Content-Type': 'application/json' }, timeout }
     );
 
     const status = response.data?.Status?.[0]?.Status;
     const token = response.data?.Token?.[0]?.Token;
 
     if (status === 'Sucess' && token) {
-      cachedOrnateToken = token;
-      tokenExpiry = now + 23 * 60 * 60 * 1000; // Cache for 23 hours
+      ornateTokenCache.set(scopeKey, {
+        token,
+        expiresAt: now + 23 * 60 * 60 * 1000, // Cache for 23 hours
+      });
       return token;
     } else {
       throw new Error(`Ornate ERP rejected token generation: ${JSON.stringify(response.data?.Status || response.data)}`);
@@ -68,17 +75,19 @@ async function getOrnateToken(forceRefresh = false) {
 }
 
 // ------------------------------- call ornate api ----------------------------
-async function callOrnateApi(endpoint, wrapperKey, data = {}, timeout = ORNATE_TIMEOUT) {
+async function callOrnateApi(endpoint, wrapperKey, data = {}, timeoutOverride) {
   let token = await getOrnateToken();
+  const { baseUrl, username, password, timeout: cfgTimeout } = await getTenantOrnateConfig();
+  const timeout = Number(timeoutOverride) || cfgTimeout;
 
   const sendRequest = (authToken) =>
     axios.post(
-      `${ORNATE_BASE_URL}/${endpoint}`,
+      `${baseUrl}/${endpoint}`,
       {
         [wrapperKey]: [
           {
-            UserName: ORNATE_USERNAME,
-            Password: ORNATE_PASSWORD,
+            UserName: username,
+            Password: password,
             Token: authToken,
             ...data,
           },
@@ -365,10 +374,6 @@ function buildProductIdentifierQuery(identifiers) {
 }
 
 module.exports = {
-  ORNATE_BASE_URL,
-  ORNATE_USERNAME,
-  ORNATE_PASSWORD,
-  ORNATE_TIMEOUT,
   getLastSessionId,
   setLastSessionId,
   getOrnateToken,

@@ -35,8 +35,12 @@ const getProvider = (name) => {
 
 const getAllProviders = () => Object.values(providers);
 
-const getActiveProviders = () =>
-  Object.values(providers).filter((p) => p.isConfigured());
+const getActiveProviders = async () => {
+  const checks = await Promise.all(
+    Object.values(providers).map(async (p) => ((await p.isConfigured()) ? p : null))
+  );
+  return checks.filter(Boolean);
+};
 
 const registerProvider = (providerInstance) => {
   if (!providerInstance || !providerInstance.name) {

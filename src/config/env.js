@@ -6,7 +6,6 @@ module.exports = {
   NODE_ENV: process.env.NODE_ENV || 'development',
   STORE_NAME: process.env.STORE_NAME || 'Jewels',
   TRUST_PROXY: process.env.TRUST_PROXY || 'false',
-  MASTER_DOMAINS: process.env.MASTER_DOMAINS || '',
 
   // Tenant MongoDB Pool & Limits
   TENANT_DB_MAX_CONNECTIONS: Number(process.env.TENANT_DB_MAX_CONNECTIONS) || 50,
@@ -20,7 +19,7 @@ module.exports = {
     BACKEND_URL: process.env.BACKEND_URL || 'http://localhost:9900',
     FRONTEND_URL: process.env.FRONTEND_URL || 'http://localhost:5173',
     ADMIN_URL: process.env.ADMIN_URL || 'http://localhost:5175',
-  }, 
+  },
   
   // Database & Cache
   MONGODB_URI: process.env.MONGODB_URI || 'mongodb://localhost:27017/neirah',
@@ -34,10 +33,7 @@ module.exports = {
   },
 
   PAYLOAD_ENCRYPTION_KEY: process.env.PAYLOAD_ENCRYPTION_KEY,
-  INTEGRATION_TOKEN_ENCRYPTION_KEY:
-    process.env.INTEGRATION_TOKEN_ENCRYPTION_KEY ||
-    process.env.SHIPROCKET_TOKEN_ENCRYPTION_KEY ||
-    'edf6cec5af78979fbb750a5ff61b701f80dc1b0917f9e15219e92e9944fdb74b',
+  CREDENTIALS_ADMIN_SECRET: process.env.CREDENTIALS_ADMIN_SECRET || '',
 
   // Default Providers
   PAYMENT_PROVIDER: process.env.PAYMENT_PROVIDER || 'razorpay',
@@ -50,7 +46,7 @@ module.exports = {
     ACCESS_KEY_ID: process.env.CLOUDFLARE_R2_ACCESS_KEY_ID,
     SECRET_ACCESS_KEY: process.env.CLOUDFLARE_R2_SECRET_ACCESS_KEY,
     BUCKET_NAME: process.env.CLOUDFLARE_R2_BUCKET_NAME,
-    PUBLIC_DOMAIN: process.env.CLOUDFLARE_R2_PUBLIC_DOMAIN || process.env.CLOUDFLARE_R2_PUBLIC_URL,
+    PUBLIC_DOMAIN: process.env.CLOUDFLARE_R2_PUBLIC_DOMAIN,
     ENDPOINT: process.env.CLOUDFLARE_R2_ENDPOINT,
   },
 
@@ -61,11 +57,7 @@ module.exports = {
     PICKUP_LOCATION: process.env.SHIPROCKET_PICKUP_LOCATION || 'Home',
     PICKUP_PINCODE: process.env.SHIPROCKET_PICKUP_PINCODE || '395010',
     MOCK_MODE: process.env.SHIPROCKET_MOCK_MODE || 'false',
-    WEBHOOK_TOKEN: process.env.SHIPROCKET_WEBHOOK_TOKEN || process.env.LOGISTICS_WEBHOOK_TOKEN || 'sr_wh_neirah_live_secret',
-    TOKEN_ENCRYPTION_KEY:
-      process.env.SHIPROCKET_TOKEN_ENCRYPTION_KEY ||
-      process.env.INTEGRATION_TOKEN_ENCRYPTION_KEY ||
-      'edf6cec5af78979fbb750a5ff61b701f80dc1b0917f9e15219e92e9944fdb74b',
+    WEBHOOK_TOKEN: process.env.SHIPROCKET_WEBHOOK_TOKEN || process.env.LOGISTICS_WEBHOOK_TOKEN,
   },
 
   // Razorpay
@@ -157,9 +149,6 @@ module.exports = {
     ORNATE_SYNC: process.env.ORNATE_SYNC_CRON || '0 */2 * * *',
     THEME_CRON_ENABLED: process.env.THEME_CRON_ENABLED !== 'false',
   },
-
-  // Catalogue Recompute
-  RECOMPUTE_SECRET_KEY: process.env.RECOMPUTE_SECRET_KEY,
 
   // IPinfo Lite Geolocation
   IPINFO: {

@@ -5,7 +5,7 @@ const productService = require('./product.service');
 const ApiError = require('../../utils/ApiError');
 const ApiResponse = require('../../utils/ApiResponse');
 const catchAsync = require('../../utils/catchAsync');
-const { RECOMPUTE_SECRET_KEY } = require('../../config/env');
+const { PAYLOAD_ENCRYPTION_KEY } = require('../../config/env');
 const { getRequestContext } = require('../../utils/context');
 
 const BACKUP_LATEST_COLLECTION = 'products_backup_latest';
@@ -51,7 +51,7 @@ const getDbName = () => {
 };
 
 const verifyPasskey = (passkey) => {
-  if (!RECOMPUTE_SECRET_KEY || !passkey || String(passkey).trim() !== String(RECOMPUTE_SECRET_KEY).trim()) {
+  if (!PAYLOAD_ENCRYPTION_KEY || !passkey || String(passkey).trim() !== String(PAYLOAD_ENCRYPTION_KEY).trim()) {
     throw new ApiError(403, 'Invalid passkey');
   }
 };

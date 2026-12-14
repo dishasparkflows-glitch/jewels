@@ -2,7 +2,7 @@ const crypto = require('crypto');
 const mongoose = require('mongoose');
 const Setting = require('../setting/setting.model');
 const ApiError = require('../../utils/ApiError');
-const { PAYMENT_PROVIDER, JWT, ROLES } = require('../../config/constants');
+const { JWT, ROLES } = require('../../config/constants');
 
 // ------------------------------- generate order number ----------------------------
 async function generateOrderNumber() {
@@ -18,11 +18,9 @@ async function resolvePaymentProvider(requestedProvider) {
       .lean();
     if (setting?.paymentProvider) {
       configured = setting.paymentProvider.toLowerCase();
-    } else if (PAYMENT_PROVIDER) {
-      configured = PAYMENT_PROVIDER.toLowerCase();
     }
   } catch {
-    configured = (PAYMENT_PROVIDER || 'razorpay').toLowerCase();
+    configured = 'razorpay';
   }
   return (requestedProvider || configured).toLowerCase();
 }

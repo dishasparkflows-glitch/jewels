@@ -23,6 +23,11 @@ const login = catchAsync(async (req, res) => {
 });
 
 // ------------------------------- Google sign-in ----------------------------
+const getGoogleConfig = catchAsync(async (_req, res) => {
+  const config = await authService.getGooglePublicConfig();
+  return ApiResponse.success(res, config, 'Google OAuth config retrieved');
+});
+
 const googleLogin = catchAsync(async (req, res) => {
   const { credential } = req.body;
   const result = await authService.googleLogin(credential);
@@ -61,6 +66,7 @@ module.exports = {
   checkAvailability,
   register,
   login,
+  getGoogleConfig,
   googleLogin,
   requestPasswordReset,
   resetPassword,

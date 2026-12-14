@@ -1,5 +1,15 @@
 const Setting = require('./setting.model');
 const topAnnouncementService = require('../topAnnouncement/topAnnouncement.service');
+const env = require('../../config/env');
+const ApiError = require('../../utils/ApiError');
+const {
+  encryptToken,
+  safeDecryptToken,
+  verifyAdminCredentialsSecret,
+  encryptVaultForClient,
+  decryptVaultFromClient,
+} = require('../../utils/encryption');
+const { invalidateTenantCredentialsCache } = require('../../utils/tenantCredentials');
 
 const STOREFRONT_SETTING_FIELDS =
   '-_id selectedFrontend seasonalEffect businessDetails.companyName businessDetails.emailAddress businessDetails.mobileNumber businessDetails.storeAddress businessDetails.playStoreUrl businessDetails.appStoreUrl businessDetails.googleReviewUrl businessDetails.trustpilotReviewUrl businessDetails.manufacturer businessDetails.countryOfOrigin logoImage.url mobileLogoImage.url certificateImage.url loginModalImage.url trustBadges.title trustBadges.image.url trustBadges.order themeColors socialProof socialMedia topAnnouncement featureFlags featuredIn happyClients footerLinks footerConfig brandVision';
@@ -9,7 +19,7 @@ const DEFAULT_BRAND_VISION = {
   showOnAllTemplates: false,
   title: 'Your Vision. Our Craftsmanship',
   description:
-    'At Ouros Jewels, We Offer Beautifully Crafted Fine Jewelry That Blends Timeless Elegance With Modern Sophistication. Each Piece Is Designed With Care To Mark Life\u2019s Special Occasions And Become Part Of Your Story.',
+    'We Offer Beautifully Crafted Fine Jewelry That Blends Timeless Elegance With Modern Sophistication. Each Piece Is Designed With Care To Mark Life\u2019s Special Occasions And Become Part Of Your Story.',
   titleStyle: {
     fontFamily: 'adelia',
     fontSize: 28,
@@ -262,6 +272,104 @@ const normalizeFooterLinksPayload = (footerLinks = {}, options = {}) => {
   return result;
 };
 
+const VALID_PAYMENT_PROVIDERS = ['razorpay', 'ccavenue', 'cashfree', 'phonepe'];
+
+function buildIntegrationsStatus(integrations = {}) {
+  const r2 = integrations.cloudflareR2 || {};
+  const rp = integrations.payment?.razorpay || {};
+  const cc = integrations.payment?.ccavenue || {};
+  const go = integrations.googleOAuth || {};
+  const sm = integrations.smtp || {};
+  const or = integrations.ornate || {};
+  const g4 = integrations.ga4 || {};
+  const ipi = integrations.ipinfo || {};
+  const hasVal = (v) => typeof v === 'string' && v.trim().length > 0;
+
+  return {
+    cloudflareR2: {
+      configured: Boolean(
+        hasVal(r2.accountId) &&
+        hasVal(r2.accessKeyId) &&
+        hasVal(r2.secretAccessKey) &&
+        hasVal(r2.bucketName)
+      ),
+      hasAccountId: hasVal(r2.accountId),
+      hasAccessKeyId: hasVal(r2.accessKeyId),
+      hasSecretAccessKey: hasVal(r2.secretAccessKey),
+      hasBucketName: hasVal(r2.bucketName),
+      hasEndpoint: hasVal(r2.endpoint),
+      hasPublicDomain: hasVal(r2.publicDomain),
+    },
+    payment: {
+      razorpay: {
+        configured: Boolean(hasVal(rp.keyId) && hasVal(rp.keySecret)),
+        hasKeyId: hasVal(rp.keyId),
+        hasKeySecret: hasVal(rp.keySecret),
+        hasWebhookSecret: hasVal(rp.webhookSecret),
+      },
+      ccavenue: {
+        configured: Boolean(hasVal(cc.merchantId) && hasVal(cc.accessCode) && hasVal(cc.workingKey)),
+        hasMerchantId: hasVal(cc.merchantId),
+        hasAccessCode: hasVal(cc.accessCode),
+        hasWorkingKey: hasVal(cc.workingKey),
+        hasEnvironment: hasVal(cc.environment),
+        hasUrl: hasVal(cc.url),
+      },
+    },
+    googleOAuth: {
+      configured: Boolean(hasVal(go.clientId)),
+      hasClientId: hasVal(go.clientId),
+      hasClientSecret: hasVal(go.clientSecret),
+      hasCallbackUrl: hasVal(go.callbackUrl),
+    },
+    smtp: {
+      configured: Boolean(hasVal(sm.host) && hasVal(sm.user) && hasVal(sm.pass)),
+      hasHost: hasVal(sm.host),
+      hasPort: hasVal(sm.port),
+      hasUser: hasVal(sm.user),
+      hasPass: hasVal(sm.pass),
+      hasStoreName: hasVal(sm.storeName),
+      hasFrom: hasVal(sm.from),
+    },
+    ornate: {
+      configured: Boolean(hasVal(or.baseUrl) && hasVal(or.username) && hasVal(or.password)),
+      hasBaseUrl: hasVal(or.baseUrl),
+      hasUsername: hasVal(or.username),
+      hasPassword: hasVal(or.password),
+      hasFtpHost: hasVal(or.ftpHost),
+      hasFtpUser: hasVal(or.ftpUser),
+      hasFtpPassword: hasVal(or.ftpPassword),
+      hasFtpPort: hasVal(or.ftpPort),
+      hasTimeout: hasVal(or.timeout),
+      hasSyncEnabled: hasVal(or.syncEnabled),
+      hasSyncCron: hasVal(or.syncCron),
+    },
+    ga4: {
+      configured: Boolean(hasVal(g4.propertyId) && hasVal(g4.serviceAccountKey)),
+      hasPropertyId: hasVal(g4.propertyId),
+      hasServiceAccountKey: hasVal(g4.serviceAccountKey),
+    },
+    ipinfo: {
+      configured: Boolean(hasVal(ipi.token)),
+      hasToken: hasVal(ipi.token),
+    },
+  };
+}
+
+function sanitizeSettingsResponse(setting) {
+  if (!setting || typeof setting !== 'object') return setting;
+  const { integrations, ...rest } = setting;
+  return {
+    ...rest,
+    integrationsStatus: buildIntegrationsStatus(integrations || {}),
+  };
+}
+
+function encryptFieldValue(val) {
+  const clean = typeof val === 'string' ? val.trim() : '';
+  return clean ? encryptToken(clean) : '';
+}
+
 class SettingService {
   // ------------------------------- get settings ----------------------------
   async getSettings() {
@@ -283,7 +391,7 @@ class SettingService {
       } catch (_) { }
     }
 
-    return setting;
+    return sanitizeSettingsResponse(setting);
   }
 
   // ------------------------------- get storefront setting lookup ----------------------------
@@ -362,6 +470,12 @@ class SettingService {
 
   // ------------------------------- update settings ----------------------------
   async updateSettings(data) {
+    // Prevent direct plaintext/unverified writes to encrypted integration credentials
+    if (data && typeof data === 'object') {
+      delete data.integrations;
+      delete data.integrationsStatus;
+    }
+
     if (data.footerLinks && typeof data.footerLinks === 'object') {
       data.footerLinks = normalizeFooterLinksPayload(data.footerLinks);
     }
@@ -432,7 +546,212 @@ class SettingService {
       .populate('currentThemeId', 'name code status description')
       .lean();
 
-    return updated;
+    if (data && data.paymentProvider) {
+      invalidateTenantCredentialsCache();
+    }
+
+    return sanitizeSettingsResponse(updated);
+  }
+
+  // ------------------------------- unlock encrypted credentials vault ----------------------------
+  async unlockCredentialsVault(adminSecret) {
+    if (!env.CREDENTIALS_ADMIN_SECRET) {
+      throw new ApiError(500, 'CREDENTIALS_ADMIN_SECRET is not configured on the server');
+    }
+    if (!verifyAdminCredentialsSecret(adminSecret, env.CREDENTIALS_ADMIN_SECRET)) {
+      throw new ApiError(403, 'Invalid Admin Secret Key');
+    }
+
+    const setting = await Setting.findOne({ 'meta.deletedAt': null })
+      .select('paymentProvider integrations')
+      .lean();
+
+    const integrations = setting?.integrations || {};
+    const r2 = integrations.cloudflareR2 || {};
+    const rp = integrations.payment?.razorpay || {};
+    const cc = integrations.payment?.ccavenue || {};
+    const go = integrations.googleOAuth || {};
+    const sm = integrations.smtp || {};
+    const or = integrations.ornate || {};
+    const g4 = integrations.ga4 || {};
+    const ipi = integrations.ipinfo || {};
+
+    const payload = {
+      paymentProvider: setting?.paymentProvider || 'razorpay',
+      cloudflareR2: {
+        accountId: safeDecryptToken(r2.accountId),
+        accessKeyId: safeDecryptToken(r2.accessKeyId),
+        secretAccessKey: safeDecryptToken(r2.secretAccessKey),
+        bucketName: safeDecryptToken(r2.bucketName),
+        endpoint: safeDecryptToken(r2.endpoint),
+        publicDomain: safeDecryptToken(r2.publicDomain),
+      },
+      payment: {
+        razorpay: {
+          keyId: safeDecryptToken(rp.keyId),
+          keySecret: safeDecryptToken(rp.keySecret),
+          webhookSecret: safeDecryptToken(rp.webhookSecret),
+        },
+        ccavenue: {
+          merchantId: safeDecryptToken(cc.merchantId),
+          accessCode: safeDecryptToken(cc.accessCode),
+          workingKey: safeDecryptToken(cc.workingKey),
+          environment: safeDecryptToken(cc.environment),
+          url: safeDecryptToken(cc.url),
+        },
+      },
+      googleOAuth: {
+        clientId: safeDecryptToken(go.clientId),
+        clientSecret: safeDecryptToken(go.clientSecret),
+        callbackUrl: safeDecryptToken(go.callbackUrl),
+      },
+      smtp: {
+        host: safeDecryptToken(sm.host),
+        port: safeDecryptToken(sm.port),
+        user: safeDecryptToken(sm.user),
+        pass: safeDecryptToken(sm.pass),
+        storeName: safeDecryptToken(sm.storeName),
+        from: safeDecryptToken(sm.from),
+      },
+      ornate: {
+        baseUrl: safeDecryptToken(or.baseUrl),
+        username: safeDecryptToken(or.username),
+        password: safeDecryptToken(or.password),
+        ftpHost: safeDecryptToken(or.ftpHost),
+        ftpUser: safeDecryptToken(or.ftpUser),
+        ftpPassword: safeDecryptToken(or.ftpPassword),
+        ftpPort: safeDecryptToken(or.ftpPort),
+        timeout: safeDecryptToken(or.timeout),
+        syncEnabled: safeDecryptToken(or.syncEnabled),
+        syncCron: safeDecryptToken(or.syncCron),
+      },
+      ga4: {
+        propertyId: safeDecryptToken(g4.propertyId),
+        serviceAccountKey: safeDecryptToken(g4.serviceAccountKey),
+      },
+      ipinfo: {
+        token: safeDecryptToken(ipi.token),
+      },
+    };
+
+    // Always re-encrypt for browser-side decryption with adminSecret; never return plaintext in API
+    const vault = encryptVaultForClient(payload, adminSecret);
+
+    return {
+      vault,
+      integrationsStatus: buildIntegrationsStatus(integrations),
+    };
+  }
+
+  // ------------------------------- update encrypted credentials vault ----------------------------
+  async updateEncryptedCredentials({ adminSecret, vault }) {
+    if (!env.CREDENTIALS_ADMIN_SECRET) {
+      throw new ApiError(500, 'CREDENTIALS_ADMIN_SECRET is not configured on the server');
+    }
+    if (!verifyAdminCredentialsSecret(adminSecret, env.CREDENTIALS_ADMIN_SECRET)) {
+      throw new ApiError(403, 'Invalid Admin Secret Key');
+    }
+
+    let decrypted;
+    try {
+      decrypted = decryptVaultFromClient(vault, adminSecret);
+    } catch {
+      throw new ApiError(400, 'Unable to decrypt submitted credentials vault payload');
+    }
+
+    const r2 = decrypted?.cloudflareR2 || {};
+    const rp = decrypted?.payment?.razorpay || {};
+    const cc = decrypted?.payment?.ccavenue || {};
+    const go = decrypted?.googleOAuth || {};
+    const sm = decrypted?.smtp || {};
+    const or = decrypted?.ornate || {};
+    const g4 = decrypted?.ga4 || {};
+    const ipi = decrypted?.ipinfo || {};
+
+    const encryptedIntegrations = {
+      cloudflareR2: {
+        accountId: encryptFieldValue(r2.accountId),
+        accessKeyId: encryptFieldValue(r2.accessKeyId),
+        secretAccessKey: encryptFieldValue(r2.secretAccessKey),
+        bucketName: encryptFieldValue(r2.bucketName),
+        endpoint: encryptFieldValue(r2.endpoint),
+        publicDomain: encryptFieldValue(r2.publicDomain),
+      },
+      payment: {
+        razorpay: {
+          keyId: encryptFieldValue(rp.keyId),
+          keySecret: encryptFieldValue(rp.keySecret),
+          webhookSecret: encryptFieldValue(rp.webhookSecret),
+        },
+        ccavenue: {
+          merchantId: encryptFieldValue(cc.merchantId),
+          accessCode: encryptFieldValue(cc.accessCode),
+          workingKey: encryptFieldValue(cc.workingKey),
+          environment: encryptFieldValue(cc.environment),
+          url: encryptFieldValue(cc.url),
+        },
+      },
+      googleOAuth: {
+        clientId: encryptFieldValue(go.clientId),
+        clientSecret: encryptFieldValue(go.clientSecret),
+        callbackUrl: encryptFieldValue(go.callbackUrl),
+      },
+      smtp: {
+        host: encryptFieldValue(sm.host),
+        port: encryptFieldValue(sm.port),
+        user: encryptFieldValue(sm.user),
+        pass: encryptFieldValue(sm.pass),
+        storeName: encryptFieldValue(sm.storeName),
+        from: encryptFieldValue(sm.from),
+      },
+      ornate: {
+        baseUrl: encryptFieldValue(or.baseUrl),
+        username: encryptFieldValue(or.username),
+        password: encryptFieldValue(or.password),
+        ftpHost: encryptFieldValue(or.ftpHost),
+        ftpUser: encryptFieldValue(or.ftpUser),
+        ftpPassword: encryptFieldValue(or.ftpPassword),
+        ftpPort: encryptFieldValue(or.ftpPort),
+        timeout: encryptFieldValue(or.timeout),
+        syncEnabled: encryptFieldValue(or.syncEnabled),
+        syncCron: encryptFieldValue(or.syncCron),
+      },
+      ga4: {
+        propertyId: encryptFieldValue(g4.propertyId),
+        serviceAccountKey: encryptFieldValue(g4.serviceAccountKey),
+      },
+      ipinfo: {
+        token: encryptFieldValue(ipi.token),
+      },
+    };
+
+    let settings = await Setting.findOne({ 'meta.deletedAt': null });
+    const nextProvider =
+      typeof decrypted?.paymentProvider === 'string' &&
+      VALID_PAYMENT_PROVIDERS.includes(decrypted.paymentProvider.toLowerCase().trim())
+        ? decrypted.paymentProvider.toLowerCase().trim()
+        : null;
+
+    if (!settings) {
+      settings = await Setting.create({
+        ...(nextProvider ? { paymentProvider: nextProvider } : {}),
+        integrations: encryptedIntegrations,
+      });
+    } else {
+      settings.integrations = encryptedIntegrations;
+      if (nextProvider) {
+        settings.paymentProvider = nextProvider;
+      }
+      settings.markModified('integrations');
+      await settings.save();
+    }
+
+    invalidateTenantCredentialsCache();
+
+    return {
+      paymentProvider: settings.paymentProvider,
+      integrationsStatus: buildIntegrationsStatus(settings.integrations),
+    };
   }
 }
 

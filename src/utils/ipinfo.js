@@ -1,6 +1,6 @@
 const https = require('https');
 const net = require('net');
-const env = require('../config/env');
+const { getTenantIpInfoConfig } = require('./tenantCredentials');
 
 const DEFAULT_TIMEOUT_MS = 3000;
 
@@ -132,7 +132,11 @@ async function fetchCountryCodeFromIp(rawIp, options = {}) {
     return null;
   }
 
-  const token = String(options.token ?? env.IPINFO?.TOKEN ?? '').trim();
+  const token = String(
+    options.token !== undefined
+      ? options.token
+      : (await getTenantIpInfoConfig()).token
+  ).trim();
   if (!token) {
     return null;
   }

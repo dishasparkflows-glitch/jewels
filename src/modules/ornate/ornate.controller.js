@@ -17,7 +17,7 @@ class OrnateController {
 
   // ------------------------------- get ornate sync status ----------------------------
   getStatus = catchAsync(async (req, res) => {
-    const status = ornateCron.getOrnateSyncStatus();
+    const status = await ornateCron.getOrnateSyncStatus();
     const imageSync = ornateService.getImageSyncStatus();
     ApiResponse.success(res, { ...status, imageSync }, 'Ornate sync status retrieved');
   });

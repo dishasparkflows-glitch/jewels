@@ -48,32 +48,6 @@ function normalizeHostname(raw = '') {
   return normalized;
 }
 
-function getConfiguredMasterDomains() {
-  const domains = new Set();
-
-  const addHost = (val) => {
-    const h = normalizeHostname(val);
-    if (h) domains.add(h);
-  };
-
-  addHost(env.URL?.BACKEND_URL);
-  addHost(env.URL?.ADMIN_URL);
-  addHost(env.URL?.FRONTEND_URL);
-
-  String(env.MASTER_DOMAINS || '')
-    .split(',')
-    .map((d) => d.trim())
-    .filter(Boolean)
-    .forEach(addHost);
-
-  if (env.NODE_ENV !== 'production') {
-    domains.add('localhost');
-    domains.add('127.0.0.1');
-  }
-
-  return domains;
-}
-
 function extractTenantDomains(websiteUrl = '') {
   return String(websiteUrl || '')
     .split(/[\s,;|\n]+/)
@@ -158,10 +132,10 @@ function isMasterOnlyManagementPath(reqPath = '') {
 /**
  * Extracts the authoritative incoming website domain:
  * 1. Express-validated `req.hostname` (respects `trust proxy`; blocks untrusted `X-Forwarded-Host` spoofing).
- * 2. If `req.hostname` is the shared API/Master host AND the browser sent `Origin` / `Referer`
- *    from a client domain, use that Origin hostname so cross-origin SPAs resolve cleanly.
+ * 2. If the host itself is not a tenant domain and the browser sent `Origin` / `Referer`
+ *    matching a registered tenant domain, use that Origin hostname so cross-origin SPAs resolve cleanly.
  */
-function resolveIncomingHostname(req, tenantMap, masterDomains) {
+function resolveIncomingHostname(req, tenantMap) {
   const hostHeaderRaw = req.hostname || req.headers?.host;
   const hostName = normalizeHostname(hostHeaderRaw);
   if (!hostName) {
@@ -172,16 +146,14 @@ function resolveIncomingHostname(req, tenantMap, masterDomains) {
     return { hostname: hostName };
   }
 
-  if (masterDomains.has(hostName)) {
-    const originHeader = req.headers?.origin || req.headers?.referer || '';
-    if (originHeader) {
-      const originHost = normalizeHostname(originHeader);
-      if (!originHost) {
-        return { error: 'Invalid Origin header' };
-      }
-      if (!masterDomains.has(originHost) || tenantMap.has(originHost)) {
-        return { hostname: originHost };
-      }
+  const originHeader = req.headers?.origin || req.headers?.referer || '';
+  if (originHeader) {
+    const originHost = normalizeHostname(originHeader);
+    if (!originHost) {
+      return { error: 'Invalid Origin header' };
+    }
+    if (tenantMap.has(originHost)) {
+      return { hostname: originHost };
     }
   }
 
@@ -190,15 +162,14 @@ function resolveIncomingHostname(req, tenantMap, masterDomains) {
 
 /**
  * Multi-tenant Domain & Database Resolution Middleware.
- * Resolves tenant strictly from validated incoming domain (or authenticated super_admin x-tenant-id preview),
+ * Resolves tenant from incoming domain (or authenticated super_admin x-tenant-id preview),
  * connects/reuses the tenant's isolated MongoDB pool, and binds `req.tenant` + `req.tenantDb`.
  */
 const tenantMiddleware = async (req, res, next) => {
   try {
-    const [tenantMap] = await Promise.all([getTenantDomainMap()]);
-    const masterDomains = getConfiguredMasterDomains();
+    const tenantMap = await getTenantDomainMap();
 
-    const { hostname, error } = resolveIncomingHostname(req, tenantMap, masterDomains);
+    const { hostname, error } = resolveIncomingHostname(req, tenantMap);
     if (error || !hostname) {
       return res.status(400).json({
         success: false,
@@ -210,50 +181,43 @@ const tenantMiddleware = async (req, res, next) => {
     let isSuperAdminPreview = false;
 
     if (!matchedTenant) {
-      if (masterDomains.has(hostname)) {
-        const rawPreviewTenantId = String(req.headers?.['x-tenant-id'] || '').trim();
-        if (
-          rawPreviewTenantId &&
-          mongoose.Types.ObjectId.isValid(rawPreviewTenantId) &&
-          !isMasterOnlyManagementPath(req.path)
-        ) {
-          const { decoded, error: tokenErr } = decodeTokenFromRequest(req);
-          const isAuthenticatedSuperAdmin = Boolean(
-            !tokenErr && decoded?.role === 'super_admin' && !decoded?.tenantId
-          );
-          const allowLocalStorefrontPreview = env.NODE_ENV !== 'production';
+      const rawPreviewTenantId = String(req.headers?.['x-tenant-id'] || '').trim();
+      if (
+        rawPreviewTenantId &&
+        mongoose.Types.ObjectId.isValid(rawPreviewTenantId) &&
+        !isMasterOnlyManagementPath(req.path)
+      ) {
+        const { decoded, error: tokenErr } = decodeTokenFromRequest(req);
+        const isAuthenticatedSuperAdmin = Boolean(
+          !tokenErr && decoded?.role === 'super_admin' && !decoded?.tenantId
+        );
+        const allowLocalStorefrontPreview = env.NODE_ENV !== 'production';
 
-          if (isAuthenticatedSuperAdmin || allowLocalStorefrontPreview) {
-            const previewTenant = await Tenant.findOne({
-              _id: rawPreviewTenantId,
-              'meta.deletedAt': null,
-            })
-              .populate('selectedFrontend', 'key name status')
-              .lean();
+        if (isAuthenticatedSuperAdmin || allowLocalStorefrontPreview) {
+          const previewTenant = await Tenant.findOne({
+            _id: rawPreviewTenantId,
+            'meta.deletedAt': null,
+          })
+            .populate('selectedFrontend', 'key name status')
+            .lean();
 
-            if (!previewTenant) {
-              return res.status(404).json({
-                success: false,
-                message: 'Preview tenant not found.',
-              });
-            }
-            matchedTenant = previewTenant;
-            isSuperAdminPreview = isAuthenticatedSuperAdmin;
+          if (!previewTenant) {
+            return res.status(404).json({
+              success: false,
+              message: 'Preview tenant not found.',
+            });
           }
+          matchedTenant = previewTenant;
+          isSuperAdminPreview = isAuthenticatedSuperAdmin;
         }
+      }
 
-        if (!matchedTenant) {
-          req.tenant = null;
-          req.tenantDb = null;
-          req.tenantDomain = hostname;
-          req.isSuperAdminPreview = false;
-          return next();
-        }
-      } else {
-        return res.status(404).json({
-          success: false,
-          message: `Domain "${hostname}" is not registered. Tenant access denied.`,
-        });
+      if (!matchedTenant) {
+        req.tenant = null;
+        req.tenantDb = null;
+        req.tenantDomain = hostname;
+        req.isSuperAdminPreview = false;
+        return next();
       }
     }
 
@@ -304,8 +268,6 @@ const tenantMiddleware = async (req, res, next) => {
 async function isRegisteredOrigin(origin) {
   const host = normalizeHostname(origin);
   if (!host) return false;
-  const masterDomains = getConfiguredMasterDomains();
-  if (masterDomains.has(host)) return true;
   const map = await getTenantDomainMap();
   return Boolean(map.get(host));
 }

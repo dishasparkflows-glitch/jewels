@@ -4,65 +4,61 @@ const Razorpay = require('razorpay');
 const BasePaymentProvider = require('./base.provider');
 const Order = require('../../order/order.model');
 const ApiError = require('../../../utils/ApiError');
-const { RAZORPAY } = require('../../../config/constants');
+const { getTenantPaymentConfig } = require('../../../utils/tenantCredentials');
 
 class RazorpayService extends BasePaymentProvider {
   constructor() {
     super('razorpay', 'Razorpay');
-    this.keyId = RAZORPAY.KEY_ID || '';
-    this.keySecret = RAZORPAY.KEY_SECRET || '';
-    this.webhookSecret = RAZORPAY.WEBHOOK_SECRET || '';
-    this.client = null;
+    this.clientCache = new Map();
+  }
 
-    if (this.keyId && this.keySecret) {
-      this.client = new Razorpay({
-        key_id: this.keyId,
-        key_secret: this.keySecret,
-      });
-    }
+  async _getCreds() {
+    const cfg = await getTenantPaymentConfig();
+    return cfg.razorpay;
   }
 
   // ------------------------------- check if razorpay configured ----------------------------
-  isConfigured() {
-    return Boolean(this.keyId && this.keySecret);
+  async isConfigured() {
+    const { keyId, keySecret } = await this._getCreds();
+    return Boolean(keyId && keySecret);
   }
 
   // ------------------------------- get razorpay client ----------------------------
-  getClient() {
-    if (!this.client) {
-      this.keyId = RAZORPAY.KEY_ID || '';
-      this.keySecret = RAZORPAY.KEY_SECRET || '';
-      this.webhookSecret = RAZORPAY.WEBHOOK_SECRET || '';
-
-      if (this.keyId && this.keySecret) {
-        this.client = new Razorpay({
-          key_id: this.keyId,
-          key_secret: this.keySecret,
-        });
-      }
-    }
-
-    if (!this.client) {
+  async getClient(credsOverride) {
+    const { keyId, keySecret } = credsOverride || (await this._getCreds());
+    if (!keyId || !keySecret) {
       throw new ApiError(500, 'Razorpay credentials (RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET) are not configured.');
     }
-    return this.client;
+
+    const cacheKey = `${keyId}::${keySecret}`;
+    if (!this.clientCache.has(cacheKey)) {
+      this.clientCache.set(
+        cacheKey,
+        new Razorpay({
+          key_id: keyId,
+          key_secret: keySecret,
+        })
+      );
+    }
+    return this.clientCache.get(cacheKey);
   }
 
   // ------------------------------- get razorpay public config ----------------------------
-  getPublicConfig() {
+  async getPublicConfig() {
+    const { keyId } = await this._getCreds();
     return {
       id: this.name,
       name: this.displayName,
       supportsCards: true,
       supportsUPI: true,
       supportsNetBanking: true,
-      keyId: this.keyId,
+      keyId,
     };
   }
 
   // ------------------------------- create razorpay gateway order ----------------------------
   async createGatewayOrder({ amount, receipt, currency = 'INR', notes = {} }) {
-    const client = this.getClient();
+    const client = await this.getClient();
     const amountInPaise = Math.round(Number(amount) * 100);
 
     if (isNaN(amountInPaise) || amountInPaise <= 0) {
@@ -90,18 +86,18 @@ class RazorpayService extends BasePaymentProvider {
   }
 
   // ------------------------------- verify payment signature ----------------------------
-  verifyPaymentSignature({ razorpayOrderId, razorpayPaymentId, razorpaySignature }) {
+  async verifyPaymentSignature({ razorpayOrderId, razorpayPaymentId, razorpaySignature }) {
     if (!razorpayOrderId || !razorpayPaymentId || !razorpaySignature) {
       throw new ApiError(400, 'Missing required Razorpay signature parameters');
     }
 
-    const secret = this.keySecret || RAZORPAY.KEY_SECRET;
-    if (!secret) {
+    const { keySecret } = await this._getCreds();
+    if (!keySecret) {
       throw new ApiError(500, 'Razorpay secret key is not configured');
     }
 
     const expectedSignature = crypto
-      .createHmac('sha256', secret)
+      .createHmac('sha256', keySecret)
       .update(`${razorpayOrderId}|${razorpayPaymentId}`)
       .digest('hex');
 
@@ -118,14 +114,16 @@ class RazorpayService extends BasePaymentProvider {
   }
 
   // ------------------------------- get webhook secret ----------------------------
-  getWebhookSecret() {
-    return RAZORPAY.WEBHOOK_SECRET || this.webhookSecret || '';
+  async getWebhookSecret() {
+    const { webhookSecret } = await this._getCreds();
+    return webhookSecret || '';
   }
 
   // ------------------------------- verify webhook signature ----------------------------
-  verifyWebhookSignature(rawBody, signature, webhookSecret = this.getWebhookSecret()) {
+  async verifyWebhookSignature(rawBody, signature, webhookSecretOverride) {
+    const webhookSecret = webhookSecretOverride || (await this.getWebhookSecret());
     if (!webhookSecret) {
-      throw new ApiError(500, 'Razorpay webhook secret (RAZORPAY_WEBHOOK_SECRET) is not configured in .env');
+      throw new ApiError(500, 'Razorpay webhook secret (RAZORPAY_WEBHOOK_SECRET) is not configured');
     }
     if (!signature) {
       throw new ApiError(400, 'Missing x-razorpay-signature header');
@@ -152,12 +150,13 @@ class RazorpayService extends BasePaymentProvider {
 
   // ------------------------------- fetch payment details ----------------------------
   async fetchPayment(paymentId) {
-    const client = this.getClient();
+    const client = await this.getClient();
     return await client.payments.fetch(paymentId);
   }
 
   // ------------------------------- initiate payment ----------------------------
   async initiatePayment({ order, amount }) {
+    const { keyId } = await this._getCreds();
     const razorpayData = await this.createGatewayOrder({
       amount,
       receipt: order.orderNumber,
@@ -179,7 +178,7 @@ class RazorpayService extends BasePaymentProvider {
       orderId: order._id,
       orderNumber: order.orderNumber,
       amount,
-      keyId: this.keyId,
+      keyId,
       gatewayOrderId: razorpayData.gatewayOrderId,
       currency: razorpayData.currency,
       receipt: razorpayData.receipt,
@@ -188,7 +187,7 @@ class RazorpayService extends BasePaymentProvider {
 
   // ------------------------------- verify payment ----------------------------
   async verifyPayment({ orderId, orderNumber, razorpayOrderId, razorpayPaymentId, razorpaySignature }) {
-    this.verifyPaymentSignature({
+    await this.verifyPaymentSignature({
       razorpayOrderId,
       razorpayPaymentId,
       razorpaySignature,
@@ -234,7 +233,7 @@ class RazorpayService extends BasePaymentProvider {
     }
 
     // 1. Validate signature
-    const isValid = this.verifyWebhookSignature(rawBody, signature);
+    const isValid = await this.verifyWebhookSignature(rawBody, signature);
     if (!isValid) {
       throw new ApiError(400, 'Invalid Razorpay webhook signature');
     }
@@ -294,7 +293,7 @@ class RazorpayService extends BasePaymentProvider {
       // If merchant account doesn't have auto-capture, capture authorized payment
       if (paymentId && amount) {
         try {
-          const client = this.getClient();
+          const client = await this.getClient();
           await client.payments.capture(paymentId, amount);
         } catch (captureErr) {
           console.warn('[RazorpayWebhook] Auto-capture of authorized payment notice:', captureErr.message);

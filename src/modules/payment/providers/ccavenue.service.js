@@ -3,43 +3,45 @@ const BasePaymentProvider = require('./base.provider');
 const Order = require('../../order/order.model');
 const { generateOrderAccessToken } = require('../../order/order.utils');
 const ApiError = require('../../../utils/ApiError');
-const { CCAVENUE, URL } = require('../../../config/constants');
+const { URL } = require('../../../config/constants');
+const { getTenantPaymentConfig } = require('../../../utils/tenantCredentials');
 
 class CCAvenueService extends BasePaymentProvider {
   constructor() {
     super('ccavenue', 'CCAvenue');
-    this.merchantId = CCAVENUE.MERCHANT_ID || '';
-    this.accessCode = CCAVENUE.ACCESS_CODE || '';
-    this.workingKey = CCAVENUE.WORKING_KEY || '';
-    this.environment = (CCAVENUE.ENVIRONMENT || 'uat').toLowerCase();
-    this.gatewayUrl = CCAVENUE.URL;
-
     this.iv = Buffer.from([
       0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
       0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f,
     ]);
   }
 
-    // ------------------------------- check if ccavenue configured ----------------------------
-  isConfigured() {
-    return Boolean(this.merchantId && this.accessCode && this.workingKey);
+  async _getCreds() {
+    const cfg = await getTenantPaymentConfig();
+    return cfg.ccavenue;
   }
 
-    // ------------------------------- get ccavenue public config ----------------------------
-  getPublicConfig() {
+  // ------------------------------- check if ccavenue configured ----------------------------
+  async isConfigured() {
+    const { merchantId, accessCode, workingKey } = await this._getCreds();
+    return Boolean(merchantId && accessCode && workingKey);
+  }
+
+  // ------------------------------- get ccavenue public config ----------------------------
+  async getPublicConfig() {
+    const { accessCode, url } = await this._getCreds();
     return {
       id: this.name,
       name: this.displayName,
       supportsCards: true,
       supportsUPI: true,
       supportsNetBanking: true,
-      accessCode: this.accessCode,
-      gatewayUrl: this.gatewayUrl,
+      accessCode,
+      gatewayUrl: url,
     };
   }
 
-  getKey() {
-    const workingKey = this.workingKey || CCAVENUE.WORKING_KEY;
+  async getKey(workingKeyOverride) {
+    const workingKey = workingKeyOverride || (await this._getCreds()).workingKey;
     if (!workingKey) {
       throw new ApiError(500, 'CCAVENUE_WORKING_KEY is not configured');
     }
@@ -48,21 +50,21 @@ class CCAvenueService extends BasePaymentProvider {
     return hash.digest();
   }
 
-    // ------------------------------- encrypt ccavenue data ----------------------------
-  encrypt(plainText) {
-    const key = this.getKey();
+  // ------------------------------- encrypt ccavenue data ----------------------------
+  async encrypt(plainText, workingKeyOverride) {
+    const key = await this.getKey(workingKeyOverride);
     const cipher = crypto.createCipheriv('aes-128-cbc', key, this.iv);
     let encoded = cipher.update(plainText, 'utf8', 'hex');
     encoded += cipher.final('hex');
     return encoded;
   }
 
-    // ------------------------------- decrypt ccavenue response ----------------------------
-  decrypt(encResp) {
+  // ------------------------------- decrypt ccavenue response ----------------------------
+  async decrypt(encResp, workingKeyOverride) {
     if (!encResp) {
       throw new ApiError(400, 'Missing encrypted CCAvenue response');
     }
-    const key = this.getKey();
+    const key = await this.getKey(workingKeyOverride);
     const decipher = crypto.createDecipheriv('aes-128-cbc', key, this.iv);
     let decoded = decipher.update(encResp, 'hex', 'utf8');
     decoded += decipher.final('utf8');
@@ -89,12 +91,12 @@ class CCAvenueService extends BasePaymentProvider {
     return result;
   }
 
-  decryptAndParse(encResp) {
-    const decryptedText = this.decrypt(encResp);
+  async decryptAndParse(encResp) {
+    const decryptedText = await this.decrypt(encResp);
     return this.parseResponse(decryptedText);
   }
 
-  buildPaymentRequest({
+  async buildPaymentRequest({
     orderNumber,
     amount,
     currency = 'INR',
@@ -104,8 +106,7 @@ class CCAvenueService extends BasePaymentProvider {
     delivery = {},
     customParams = {},
   }) {
-    const merchantId = this.merchantId || CCAVENUE.MERCHANT_ID;
-    const accessCode = this.accessCode || CCAVENUE.ACCESS_CODE;
+    const { merchantId, accessCode, workingKey, url: gatewayUrl } = await this._getCreds();
 
     if (!merchantId || !accessCode) {
       throw new ApiError(500, 'CCAvenue merchant ID or access code is missing');
@@ -157,13 +158,13 @@ class CCAvenueService extends BasePaymentProvider {
       .map(([k, v]) => `${k}=${encodeURIComponent(String(v ?? ''))}`)
       .join('&');
 
-    const encRequest = this.encrypt(queryString);
+    const encRequest = await this.encrypt(queryString, workingKey);
 
     return {
       provider: this.name,
       accessCode,
       encRequest,
-      gatewayUrl: this.gatewayUrl,
+      gatewayUrl,
       orderNumber,
       amount: formattedAmount,
       currency,
@@ -171,7 +172,7 @@ class CCAvenueService extends BasePaymentProvider {
   }
 
   async initiatePayment({ order, amount }) {
-    const ccData = this.buildPaymentRequest({
+    const ccData = await this.buildPaymentRequest({
       orderNumber: order.orderNumber,
       amount,
       currency: 'INR',
@@ -225,7 +226,7 @@ class CCAvenueService extends BasePaymentProvider {
       };
     }
 
-    const response = this.decryptAndParse(encResp);
+    const response = await this.decryptAndParse(encResp);
     const orderNumber = response.order_id || response.merchant_param3;
     const trackingId = response.tracking_id;
     const orderStatus = response.order_status; // 'Success', 'Failure', 'Aborted'

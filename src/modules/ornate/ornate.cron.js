@@ -1,6 +1,6 @@
 const cron = require('node-cron');
 const ornateService = require('./ornate.service');
-const { ORNATE } = require('../../config/constants');
+const { getTenantOrnateConfig } = require('../../utils/tenantCredentials');
 
 let cronJob = null;
 let isSyncing = false;
@@ -42,9 +42,10 @@ async function triggerOrnateSync(source = 'cron', userId = null) {
   }
 }
 
-function startOrnateCron() {
-  const isEnabled = ORNATE.SYNC_ENABLED;
-  const cronSchedule = ORNATE.SYNC_CRON || '*/30 * * * *';
+async function startOrnateCron() {
+  const cfg = await getTenantOrnateConfig();
+  const isEnabled = cfg.syncEnabled;
+  const cronSchedule = cfg.syncCron || '0 2 * * *';
 
   if (!isEnabled || cronJob) {
     return;
@@ -62,11 +63,12 @@ function stopOrnateCron() {
   }
 }
 
-function getOrnateSyncStatus() {
+async function getOrnateSyncStatus() {
+  const cfg = await getTenantOrnateConfig();
   return {
     isCronScheduled: Boolean(cronJob),
-    cronSchedule: ORNATE.SYNC_CRON || '*/30 * * * *',
-    isEnabled: ORNATE.SYNC_ENABLED,
+    cronSchedule: cfg.syncCron || '0 2 * * *',
+    isEnabled: cfg.syncEnabled,
     isSyncing,
     lastSyncStatus,
     lastSyncTime,

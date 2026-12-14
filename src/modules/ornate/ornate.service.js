@@ -1,7 +1,7 @@
 const mongoose = require('mongoose');
 const axios = require('axios');
 const ftp = require('basic-ftp');
-const { ORNATE } = require('../../config/constants');
+const { getTenantOrnateConfig } = require('../../utils/tenantCredentials');
 const { Writable } = require('stream');
 const path = require('path');
 const Product = require('../product/product.model');
@@ -38,10 +38,6 @@ async function resolveAdminUserId(providedUserId = null) {
 }
 
 const {
-  ORNATE_BASE_URL,
-  ORNATE_USERNAME,
-  ORNATE_PASSWORD,
-  ORNATE_TIMEOUT,
   getLastSessionId,
   setLastSessionId,
   getOrnateToken,
@@ -150,11 +146,19 @@ async function processImageSyncQueue() {
     c.ftp.verbose = false;
   });
 
+  const cfg = await getTenantOrnateConfig();
+  if (!cfg.ftpHost || !cfg.ftpUser || !cfg.ftpPassword) {
+    console.error('[Ornate Image Worker Pool] Ornate FTP credentials are not configured in Setting for this tenant.');
+    isImageWorkerRunning = false;
+    imageSyncStats.inProgress = false;
+    return;
+  }
+
   const ftpConfig = {
-    host: ORNATE.FTP_HOST || '142.79.228.244',
-    user: ORNATE.FTP_USER || 'ecomm',
-    password: ORNATE.FTP_PASSWORD || 'nx@123',
-    port: Number(ORNATE.FTP_PORT) || 2166,
+    host: cfg.ftpHost,
+    user: cfg.ftpUser,
+    password: cfg.ftpPassword,
+    port: Number(cfg.ftpPort) || 2166,
     secure: false,
   };
 
@@ -1026,6 +1030,7 @@ async function runOrnateFullSync(userId = null) {
 // ------------------------------- test ornate connection ----------------------------
 async function testOrnateConnection() {
   const start = Date.now();
+  const { baseUrl } = await getTenantOrnateConfig();
   try {
     const token = await getOrnateToken(true);
     const latencyMs = Date.now() - start;
@@ -1033,7 +1038,7 @@ async function testOrnateConnection() {
       success: true,
       latencyMs,
       token,
-      baseUrl: ORNATE_BASE_URL,
+      baseUrl,
       message: `Successfully connected to Ornate ERP in ${latencyMs}ms`,
     };
   } catch (err) {
@@ -1041,9 +1046,9 @@ async function testOrnateConnection() {
     return {
       success: false,
       latencyMs,
-      baseUrl: ORNATE_BASE_URL,
+      baseUrl,
       error: err.message,
-      suggestion: 'Check if the on-premise Ornate ERP PC at 142.79.228.244 is running and port 2507 is open.',
+      suggestion: 'Verify Ornate ERP credentials in Settings and confirm the Ornate API host/port is reachable.',
     };
   }
 }
@@ -1125,20 +1130,21 @@ async function pushOrderToOrnate(orderId) {
       };
     });
 
+    const { baseUrl, username, password, timeout } = await getTenantOrnateConfig();
     const response = await axios.post(
-      `${ORNATE_BASE_URL}/PlaceOrderData_API`,
+      `${baseUrl}/PlaceOrderData_API`,
       {
         Token: [
           {
-            UserName: ORNATE_USERNAME,
-            Password: ORNATE_PASSWORD,
+            UserName: username,
+            Password: password,
             Token: token,
           },
         ],
         OrderMst: orderMst,
         OrderTran: orderTran,
       },
-      { headers: { 'Content-Type': 'application/json' }, timeout: ORNATE_TIMEOUT }
+      { headers: { 'Content-Type': 'application/json' }, timeout }
     );
 
     return response.data;

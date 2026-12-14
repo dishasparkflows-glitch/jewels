@@ -1,46 +1,46 @@
 const nodemailer = require('nodemailer');
-const { SMTP } = require('../config/constants');
+const { getTenantSmtpConfig } = require('./tenantCredentials');
 
 // ------------------------------- get smtp config ----------------------------
-function getSmtpConfig() {
-  const host = SMTP.HOST;
-  const port = SMTP.PORT;
-  const secure = port === 465;
-  const user = SMTP.USER;
-  const pass = SMTP.PASS;
-  const from = SMTP.FROM || user;
-
-  return { host, port, secure, user, pass, from };
+async function getSmtpConfig() {
+  return await getTenantSmtpConfig();
 }
 
-let transporterInstance = null;
+const transporterCache = new Map();
 
 // ------------------------------- get transporter ----------------------------
-function getTransporter() {
-  if (!transporterInstance) {
-    const config = getSmtpConfig();
-
-    transporterInstance = nodemailer.createTransport({
-      host: config.host,
-      port: config.port,
-      secure: config.secure,
-      auth: {
-        user: config.user,
-        pass: config.pass,
-      },
-      tls: {
-        rejectUnauthorized: false,
-      },
-    });
+async function getTransporter() {
+  const config = await getSmtpConfig();
+  if (!config.host || !config.user || !config.pass) {
+    throw new Error('SMTP credentials are not configured in Setting for this tenant.');
   }
 
-  return transporterInstance;
+  const cacheKey = `${config.host}::${config.port}::${config.user}::${config.pass}`;
+  if (!transporterCache.has(cacheKey)) {
+    transporterCache.set(
+      cacheKey,
+      nodemailer.createTransport({
+        host: config.host,
+        port: config.port,
+        secure: config.secure,
+        auth: {
+          user: config.user,
+          pass: config.pass,
+        },
+        tls: {
+          rejectUnauthorized: false,
+        },
+      })
+    );
+  }
+
+  return transporterCache.get(cacheKey);
 }
 
 // ------------------------------- verify transporter ----------------------------
 async function verifyTransporter() {
-  const transporter = getTransporter();
   try {
+    const transporter = await getTransporter();
     const success = await transporter.verify();
     console.log('✅ [EmailService] SMTP connection verified successfully');
     return { success: true, verified: success };
@@ -59,8 +59,8 @@ async function sendEmail({ to, subject, text, html, from, attachments = [], ...r
     throw new Error('Email "subject" is required');
   }
 
-  const config = getSmtpConfig();
-  const transporter = getTransporter();
+  const config = await getSmtpConfig();
+  const transporter = await getTransporter();
 
   const mailOptions = {
     from: from || config.from,

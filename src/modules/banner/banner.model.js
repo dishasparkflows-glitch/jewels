@@ -105,6 +105,7 @@ const bannerSchema = new mongoose.Schema(
         'websitebanner',
         'mobileappbanner',
         'bookappointbanner',
+        'showcasebanner',
       ],
       default: 'herobanner',
       required: [true, 'Please specify the banner type'],

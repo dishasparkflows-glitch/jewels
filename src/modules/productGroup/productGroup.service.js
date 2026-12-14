@@ -3,6 +3,7 @@ const ProductGroup = require('./productGroup.model');
 const Product = require('../product/product.model');
 const ApiError = require('../../utils/ApiError');
 const { getPagination, getPaginationMeta } = require('../../utils/pagination');
+const { invalidateCaches } = require('../../utils/storefrontCache');
 
 // Allowed synchronizable fields mapping
 const ALLOWED_SYNC_FIELDS = {
@@ -326,6 +327,7 @@ class ProductGroupService {
     );
 
     await this.refreshAffectedGroups(ornateIds);
+    invalidateCaches('bootstrap', 'filters');
 
     return {
       modifiedCount: updateResult?.modifiedCount || 0,

@@ -254,8 +254,14 @@ async function buildOptionMatchPredicate(filterMeta, opt, effectivePrice) {
     return conds.length === 1 ? conds[0] : conds.length > 1 ? { $and: conds } : null;
   }
 
-  if (!key || !optVal) return null;
-  const conds = await buildDynamicCatalogFilters({ [key]: String(optVal) });
+  const masterIdKeys = new Set(['diamondType', 'clarity', 'gemstone', 'gemstoneShape', 'collection']);
+  const filterTarget =
+    masterIdKeys.has(key) && mongoose.isValidObjectId(opt._id)
+      ? String(opt._id)
+      : String(optVal || '');
+
+  if (!key || !filterTarget) return null;
+  const conds = await buildDynamicCatalogFilters({ [key]: filterTarget });
   return conds.length === 1 ? conds[0] : conds.length > 1 ? { $and: conds } : null;
 }
 

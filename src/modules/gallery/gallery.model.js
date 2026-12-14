@@ -31,6 +31,7 @@ const gallerySchema = new mongoose.Schema(
         'mobileappbanner',
         'bookappointbanner',
         'customizebanner',
+        'showcasebanner',
         'asset',
       ],
       default: 'herobanner',

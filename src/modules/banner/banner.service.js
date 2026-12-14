@@ -72,6 +72,7 @@ class BannerService {
       bookappointbanner: 0,
       customizebanner: 0,
       websitebanner: 0,
+      showcasebanner: 0,
       total: 0,
     };
 

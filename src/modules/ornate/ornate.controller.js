@@ -2,6 +2,7 @@ const ornateService = require('./ornate.service');
 const ornateCron = require('./ornate.cron');
 const catchAsync = require('../../utils/catchAsync');
 const ApiResponse = require('../../utils/ApiResponse');
+const { invalidateCaches } = require('../../utils/storefrontCache');
 
 class OrnateController {
   // ------------------------------- test ornate connection ----------------------------
@@ -28,6 +29,7 @@ class OrnateController {
       return ApiResponse.success(res, result, 'Sync already in progress');
     }
     if (result.success) {
+      invalidateCaches('bootstrap', 'filters');
       ApiResponse.success(res, result.result, 'Ornate Full Sync completed successfully');
     } else {
       res.status(500).json({ success: false, message: result.error, data: result.result });
@@ -40,6 +42,7 @@ class OrnateController {
     const options = (categories || productIds) ? { categories, productIds } : null;
     const result = await ornateService.syncOrnateLabels(sessionId, options, req.user?._id);
     if (!result.success) return res.status(500).json({ success: false, message: 'Ornate label sync failed for one or more records', data: result });
+    invalidateCaches('bootstrap', 'filters');
     const msg = result.queuedImagesCount > 0
       ? `Successfully synced ${result.count || 0} products from Ornate ERP (${result.queuedImagesCount} images syncing in background)`
       : `Successfully synced ${result.count || 0} products from Ornate ERP`;
@@ -49,6 +52,7 @@ class OrnateController {
   // ------------------------------- sync ornate sold labels ----------------------------
   syncSold = catchAsync(async (req, res) => {
     const result = await ornateService.syncOrnateSoldLabels(undefined, req.user?._id);
+    invalidateCaches('bootstrap', 'filters');
     ApiResponse.success(res, result, result.message || 'Sold labels sync complete');
   });
 
@@ -56,6 +60,7 @@ class OrnateController {
   syncSelectedSold = catchAsync(async (req, res) => {
     const { productIds } = req.body || {};
     const result = await ornateService.syncSpecificSoldLabels(productIds, req.user?._id);
+    invalidateCaches('bootstrap', 'filters');
     ApiResponse.success(res, result, result.message);
   });
 

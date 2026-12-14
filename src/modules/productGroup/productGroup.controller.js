@@ -1,6 +1,7 @@
 const productGroupService = require('./productGroup.service');
 const catchAsync = require('../../utils/catchAsync');
 const ApiResponse = require('../../utils/ApiResponse');
+const { invalidateCaches } = require('../../utils/storefrontCache');
 
 class ProductGroupController {
   getTabCounts = catchAsync(async (req, res) => {
@@ -28,18 +29,21 @@ class ProductGroupController {
     // ------------------------------- create product group ----------------------------
   create = catchAsync(async (req, res) => {
     await productGroupService.createGroup(req.body, req.user?._id);
+    invalidateCaches('bootstrap', 'filters');
     ApiResponse.created(res, null, 'Product group created successfully');
   });
 
     // ------------------------------- update product group ----------------------------
   update = catchAsync(async (req, res) => {
     await productGroupService.updateGroup(req.params.id, req.body, req.user?._id);
+    invalidateCaches('bootstrap', 'filters');
     ApiResponse.success(res, null, 'Product group updated successfully');
   });
 
     // ------------------------------- delete product group ----------------------------
   delete = catchAsync(async (req, res) => {
     const result = await productGroupService.deleteGroup(req.params.id, req.user?._id);
+    invalidateCaches('bootstrap', 'filters');
     ApiResponse.success(res, { id: result.id, hardDeleted: result.hardDeleted }, result.message);
   });
 
@@ -49,6 +53,7 @@ class ProductGroupController {
       req.body.productIds,
       req.user?._id
     );
+    invalidateCaches('bootstrap', 'filters');
     ApiResponse.success(res, group, 'Products added to group successfully');
   });
 
@@ -58,6 +63,7 @@ class ProductGroupController {
       req.params.productId,
       req.user?._id
     );
+    invalidateCaches('bootstrap', 'filters');
     ApiResponse.success(res, group, 'Product removed from group successfully');
   });
 
@@ -70,6 +76,7 @@ class ProductGroupController {
       splitIndividual: Boolean(req.body.splitIndividual),
       userId: req.user?._id,
     });
+    invalidateCaches('bootstrap', 'filters');
     ApiResponse.success(res, null, result.message);
   });
 
@@ -79,6 +86,7 @@ class ProductGroupController {
       productIds: req.body.productIds,
       userId: req.user?._id,
     });
+    invalidateCaches('bootstrap', 'filters');
     ApiResponse.success(res, null, result.message);
   });
 
@@ -87,6 +95,7 @@ class ProductGroupController {
       req.body.groupIds,
       req.user?._id
     );
+    invalidateCaches('bootstrap', 'filters');
     ApiResponse.success(res, null, result.message);
   });
 
@@ -96,6 +105,7 @@ class ProductGroupController {
       req.body.productIds,
       req.user?._id
     );
+    invalidateCaches('bootstrap', 'filters');
     ApiResponse.success(res, null, result.message);
   });
 
@@ -105,6 +115,7 @@ class ProductGroupController {
       req.body.productIds,
       req.user?._id
     );
+    invalidateCaches('bootstrap', 'filters');
     ApiResponse.success(res, null, result.message);
   });
 
@@ -132,6 +143,7 @@ class ProductGroupController {
       fields: req.body.fields,
       userId: req.user?._id,
     });
+    invalidateCaches('bootstrap', 'filters');
     ApiResponse.success(res, null, result.message);
   });
 }

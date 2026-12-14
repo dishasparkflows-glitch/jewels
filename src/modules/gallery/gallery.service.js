@@ -222,25 +222,7 @@ class GalleryService {
 
     const filter = { 'meta.deletedAt': null };
     if (type && type !== 'all') {
-      const typeAliases = {
-        category: ['category', 'categorybanner'],
-        categorybanner: ['category', 'categorybanner'],
-        hero: ['hero', 'herobanner'],
-        herobanner: ['hero', 'herobanner'],
-        collection: ['collection', 'collectionbanner'],
-        collectionbanner: ['collection', 'collectionbanner'],
-        offer: ['offer', 'offerbanner'],
-        offerbanner: ['offer', 'offerbanner'],
-        mobileapp: ['mobileapp', 'mobileappbanner', 'app'],
-        mobileappbanner: ['mobileapp', 'mobileappbanner', 'app'],
-        bookappointbanner: ['bookappointbanner', 'appointment'],
-        appointment: ['bookappointbanner', 'appointment'],
-        customizebanner: ['customizebanner', 'custom'],
-        custom: ['customizebanner', 'custom'],
-      };
-
-      const matchTypes = typeAliases[type] || [type];
-      filter.type = { $in: matchTypes };
+      filter.type = type;
     }
 
     const banners = await Banner.find(filter)
@@ -425,6 +407,7 @@ class GalleryService {
       mobileappbanner: 0,
       bookappointbanner: 0,
       customizebanner: 0,
+      showcasebanner: 0,
       asset: 0,
     };
 

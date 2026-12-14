@@ -5,6 +5,7 @@ const ApiResponse = require('../../utils/ApiResponse');
 class FilterController {
   // ------------------------------- get filters ----------------------------
   getFilters = catchAsync(async (req, res) => {
+    res.set('Cache-Control', 'no-store');
     if (req.query.view === 'admin' || req.query.includeCategories === 'true') {
       const data = await filterService.getAllFiltersWithCategories();
       return ApiResponse.success(res, data, 'All filters with category configs retrieved successfully');

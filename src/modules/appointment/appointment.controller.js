@@ -3,12 +3,19 @@ const catchAsync = require('../../utils/catchAsync');
 const ApiResponse = require('../../utils/ApiResponse');
 const redisClient = require('../../utils/redisClient');
 const { CACHE_TTL } = require('../../config/constants');
+const { enqueueWhatsAppNotification, WHATSAPP_JOB_NAMES } = require('../../queues/notification.queue');
 
 class AppointmentController {
   // ------------------------------- create appointment ----------------------------
   create = catchAsync(async (req, res) => {
     const item = await appointmentService.create(req.body);
     await redisClient.deleteByPattern('appointments:*');
+    enqueueWhatsAppNotification(
+      WHATSAPP_JOB_NAMES.APPOINTMENT,
+      item.toObject ? item.toObject() : item
+    ).catch((err) => {
+      console.warn('[AppointmentController] WhatsApp queue enqueue failed:', err.message);
+    });
     ApiResponse.created(res, item, 'Appointment booked successfully');
   });
 
@@ -48,6 +55,12 @@ class AppointmentController {
     const { status } = req.body;
     const item = await appointmentService.updateStatus(req.params.id, status);
     await redisClient.deleteByPattern('appointments:*');
+    enqueueWhatsAppNotification(
+      WHATSAPP_JOB_NAMES.APPOINTMENT,
+      item.toObject ? item.toObject() : item
+    ).catch((err) => {
+      console.warn('[AppointmentController] WhatsApp status queue enqueue failed:', err.message);
+    });
     ApiResponse.success(res, item, `Appointment status updated to ${status}`);
   });
 

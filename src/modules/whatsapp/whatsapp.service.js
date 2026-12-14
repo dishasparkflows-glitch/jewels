@@ -553,85 +553,104 @@ class WhatsAppService {
 
     // ------------------------------- send appointment notification ----------------------------
   async sendAppointmentNotification(appointment) {
-    try {
-      const fullName = appointment.customer?.name || appointment.fullName || 'Valued Client';
-      const phoneNumber = appointment.customer?.phone?.number || appointment.phoneNumber || '';
-      const appointmentDate = appointment.appointment?.date || appointment.appointmentDate || new Date();
-      const preferredTime = appointment.appointment?.preferredTime || appointment.preferredTime || '';
-      const status = appointment.status;
-      if (!phoneNumber) return;
+    const fullName = appointment.customer?.name || appointment.fullName || 'Valued Client';
+    const phoneNumber = appointment.customer?.phone?.number || appointment.phoneNumber || '';
+    const appointmentDate = appointment.appointment?.date || appointment.appointmentDate || new Date();
+    const preferredTime = appointment.appointment?.preferredTime || appointment.preferredTime || '';
+    const status = appointment.status;
+    if (!phoneNumber) return;
 
-      const normalizedPhone = normalizePhoneNumber(phoneNumber);
-      const dateStr = getFormatter('date')(appointmentDate);
+    const normalizedPhone = normalizePhoneNumber(phoneNumber);
+    const dateStr = getFormatter('date')(appointmentDate);
 
-      const setting = await getActiveStoreSetting();
-      const brandName = getCompanyName(setting);
-      const brandUpper = brandName.toUpperCase();
-      const storeLocation = setting?.businessDetails?.storeAddress || `${brandName} Atelier, Gandhinagar, Gujarat`;
+    const setting = await getActiveStoreSetting();
+    const brandName = getCompanyName(setting);
+    const brandUpper = brandName.toUpperCase();
+    const storeLocation = setting?.businessDetails?.storeAddress || `${brandName} Atelier, Gandhinagar, Gujarat`;
 
-      const templateTargetName = status === 'confirmed' ? 'neirah_appointment_confirmed' : 'neirah_appointment_request';
-      const tmpl = await WhatsAppTemplate.findOne({
-        $or: [
-          { 'template.name': templateTargetName },
-          { name: templateTargetName },
-        ],
-        status: { $ne: 'DISABLED' },
-      });
+    const templateTargetName = status === 'confirmed' ? 'neirah_appointment_confirmed' : 'neirah_appointment_request';
+    const tmpl = await WhatsAppTemplate.findOne({
+      $or: [
+        { 'template.name': templateTargetName },
+        { name: templateTargetName },
+      ],
+      status: { $ne: 'DISABLED' },
+    });
 
-      if (tmpl) {
-        await this.sendTemplateMessage({
-          to: normalizedPhone,
-          templateName: tmpl.template?.name || tmpl.name,
-          customerId: appointment.userId || null,
-          recipientName: fullName,
-          context: {
-            customer: { name: fullName },
-            appointment: {
-              customerName: fullName,
-              date: dateStr,
-              time: preferredTime,
-              location: storeLocation,
-            },
-          },
-        });
-        return;
-      }
-
-      let msg = '';
-      if (status === 'confirmed') {
-        msg = `💍 *${brandUpper}: CONSULTATION CONFIRMED* ✨\n\nHello ${fullName},\nYour jewelry consultation has been officially *CONFIRMED*!\n\n📅 Date: ${dateStr}\n⏰ Time: ${preferredTime}\n📍 Location: ${storeLocation}\n\nWe look forward to welcoming you! ✨`;
-      } else {
-        msg = `💍 *${brandUpper}: APPOINTMENT REQUEST RECEIVED* ✨\n\nHello ${fullName},\nWe have received your appointment request.\n\n📅 Date: ${dateStr}\n⏰ Time: ${preferredTime}\n⏳ Status: Under Review\n\nOur stylists will confirm your slot shortly. ✨`;
-      }
-
-      await this.sendTextMessage(normalizedPhone, msg, {
+    if (tmpl) {
+      await this.sendTemplateMessage({
+        to: normalizedPhone,
+        templateName: tmpl.template?.name || tmpl.name,
         customerId: appointment.userId || null,
         recipientName: fullName,
+        context: {
+          customer: { name: fullName },
+          appointment: {
+            customerName: fullName,
+            date: dateStr,
+            time: preferredTime,
+            location: storeLocation,
+          },
+        },
       });
-    } catch (err) {
-      console.error('[WhatsAppService] Failed to send appointment notification:', err.message);
+      return;
     }
+
+    let msg = '';
+    if (status === 'confirmed') {
+      msg = `💍 *${brandUpper}: CONSULTATION CONFIRMED* ✨\n\nHello ${fullName},\nYour jewelry consultation has been officially *CONFIRMED*!\n\n📅 Date: ${dateStr}\n⏰ Time: ${preferredTime}\n📍 Location: ${storeLocation}\n\nWe look forward to welcoming you! ✨`;
+    } else {
+      msg = `💍 *${brandUpper}: APPOINTMENT REQUEST RECEIVED* ✨\n\nHello ${fullName},\nWe have received your appointment request.\n\n📅 Date: ${dateStr}\n⏰ Time: ${preferredTime}\n⏳ Status: Under Review\n\nOur stylists will confirm your slot shortly. ✨`;
+    }
+
+    await this.sendTextMessage(normalizedPhone, msg, {
+      customerId: appointment.userId || null,
+      recipientName: fullName,
+    });
   }
 
     // ------------------------------- send custom inquiry notification ----------------------------
   async sendCustomInquiryNotification(inquiry) {
-    try {
-      const { name, phone } = inquiry.customer;
-      const normalizedPhone = normalizePhoneNumber(`${phone.countryCode}${phone.number}`);
-      const { stoneType, metalType, budget } = inquiry.requirements;
-      const brandUpper = getCompanyName(await getActiveStoreSetting()).toUpperCase();
+    const { name, phone } = inquiry.customer;
+    const normalizedPhone = normalizePhoneNumber(`${phone.countryCode}${phone.number}`);
+    const { stoneType, metalType, budget } = inquiry.requirements;
+    const brandUpper = getCompanyName(await getActiveStoreSetting()).toUpperCase();
 
-      const msg = inquiry.status === 'confirmed'
-        ? `💍 *${brandUpper}: CUSTOM DESIGN CONFIRMED* ✨\n\nHello ${name},\nYour custom jewelry consultation is *CONFIRMED*. Our jewelry designers will contact you shortly to review CAD drafts. 💍`
-        : `💍 *${brandUpper}: CUSTOM INQUIRY RECEIVED* ✨\n\nHello ${name},\nThank you for reaching out for a bespoke jewelry design!\n\n💎 Stone: ${stoneType}\n👑 Metal: ${metalType}\n💰 Budget: ₹${budget}\n\nOur styling team will contact you shortly. ✨`;
+    const msg = inquiry.status === 'confirmed'
+      ? `💍 *${brandUpper}: CUSTOM DESIGN CONFIRMED* ✨\n\nHello ${name},\nYour custom jewelry consultation is *CONFIRMED*. Our jewelry designers will contact you shortly to review CAD drafts. 💍`
+      : `💍 *${brandUpper}: CUSTOM INQUIRY RECEIVED* ✨\n\nHello ${name},\nThank you for reaching out for a bespoke jewelry design!\n\n💎 Stone: ${stoneType}\n👑 Metal: ${metalType}\n💰 Budget: ₹${budget}\n\nOur styling team will contact you shortly. ✨`;
 
-      await this.sendTextMessage(normalizedPhone, msg, {
-        customerId: inquiry.userId || null,
-        recipientName: name,
-      });
-    } catch (err) {
-      console.error('[WhatsAppService] Failed to send custom inquiry notification:', err.message);
-    }
+    await this.sendTextMessage(normalizedPhone, msg, {
+      customerId: inquiry.userId || null,
+      recipientName: name,
+    });
+  }
+
+  // ------------------------------- send order status notification ----------------------------
+  async sendOrderStatusUpdate(order) {
+    const phone = order?.customer?.phone || order?.shippingAddress?.phone || '';
+    if (!phone) return null;
+
+    const normalizedPhone = normalizePhoneNumber(phone);
+    const recipientName = [
+      order.customer?.firstName || order.shippingAddress?.firstName,
+      order.customer?.lastName || order.shippingAddress?.lastName,
+    ]
+      .filter(Boolean)
+      .join(' ')
+      .trim() || 'Valued Client';
+    const orderNum = order.orderNumber ? String(order.orderNumber).replace(/^#/, '') : 'N/A';
+    const statusLabel = String(order.orderStatus || 'updated').replace(/_/g, ' ').toUpperCase();
+    const brandName = getCompanyName(await getActiveStoreSetting());
+    const brandUpper = brandName.toUpperCase();
+
+    const trackingUrl = order.shipping?.trackingUrl ? `\n🔗 Track: ${order.shipping.trackingUrl}` : '';
+    const msg = `💍 *${brandUpper}: ORDER UPDATE* ✨\n\nHello ${recipientName},\nYour order *#${orderNum}* is now *${statusLabel}*.${trackingUrl}\n\n_Thank you for shopping with ${brandName}._`;
+
+    return this.sendTextMessage(normalizedPhone, msg, {
+      customerId: order.userId || null,
+      recipientName,
+    });
   }
 
   // ------------------------------- send invoice notification ----------------------------

@@ -11,11 +11,17 @@ const moduleService = require('./modules/module/module.service');
 
 const http = require('http');
 const { initViewerSocket } = require('./socket/viewers.socket');
+const { initNotificationQueues, closeNotificationQueues } = require('./queues/notification.queue');
+const { startNotificationWorkers, stopNotificationWorkers } = require('./queues/notification.worker');
 
 // Connect to MongoDB and start server
 connectDB().then(async () => {
   // Initialize and verify Redis connection
   await connectRedis();
+
+  // Initialize BullMQ notification queues & start workers (email & WhatsApp)
+  initNotificationQueues();
+  startNotificationWorkers();
 
   // Ensure the local database has its `modules` collection populated
   await moduleService.ensureLocalModulesSeeded().catch((err) => {
@@ -50,3 +56,13 @@ process.on('unhandledRejection', (err) => {
 process.on('uncaughtException', (err) => {
   console.error('💥 Uncaught Exception:', err?.stack || err?.message || err);
 });
+
+async function shutdownQueues(signal) {
+  console.log(`\n🛑 ${signal} received, closing notification workers and queues...`);
+  await stopNotificationWorkers();
+  await closeNotificationQueues();
+  process.exit(0);
+}
+
+process.on('SIGINT', () => shutdownQueues('SIGINT'));
+process.on('SIGTERM', () => shutdownQueues('SIGTERM'));

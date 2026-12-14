@@ -33,8 +33,8 @@ class PaymentController {
     if (order && order._id) {
       try {
         const orderService = require('../order/order.service');
-        orderService.dispatchInvoice(order._id, ['email']).catch((err) => {
-          console.warn('[AutoInvoice] Post-payment invoice dispatch failed:', err.message);
+        orderService.enqueueInvoiceDispatch(order._id, ['email']).catch((err) => {
+          console.warn('[AutoInvoice] Post-payment invoice queue failed:', err.message);
         });
       } catch (e) {
         console.warn('[AutoInvoice] Could not trigger invoice dispatch:', e.message);

@@ -8,7 +8,7 @@ const { JWT, STORE_NAME, URL, ROLES } = require('../../config/constants');
 const smsService = require('../sms/sms.service');
 const otpService = require('../otp/otp.service');
 const notificationService = require('../notification/notification.service');
-const { sendEmail } = require('../../utils/emailService');
+const { enqueueEmail } = require('../../queues/notification.queue');
 const { getPasswordResetHtml } = require('../../template');
 
 class AuthService {
@@ -358,7 +358,7 @@ class AuthService {
         {};
       const storeName = setting?.businessDetails?.companyName || STORE_NAME;
 
-      await sendEmail({
+      await enqueueEmail({
         to: normalizedEmail,
         subject: `Reset your password - ${storeName}`,
         text: `Use this link to reset your password: ${resetUrlStr}\nThis link expires in one hour.`,
@@ -369,7 +369,7 @@ class AuthService {
           expiresIn: '1 hour',
         }),
       });
-      console.log(`[PasswordReset] Reset email successfully sent to ${normalizedEmail}`);
+      console.log(`[PasswordReset] Reset email queued for ${normalizedEmail}`);
     } catch (error) {
       user.auth.passwordResetTokenHash = undefined;
       user.auth.passwordResetExpires = undefined;

@@ -90,11 +90,11 @@ class BasePaymentProvider {
       }
     }
 
-    // Automated Dispatch: Generate PDF invoice and deliver to customer email in background
+    // Automated Dispatch: Queue PDF invoice email delivery
     try {
       const orderService = require('../../order/order.service');
-      orderService.dispatchInvoice(order._id, ['email']).catch((err) => {
-        console.warn('[AutoInvoice] Background order invoice dispatch failed:', err.message);
+      orderService.enqueueInvoiceDispatch(order._id, ['email']).catch((err) => {
+        console.warn('[AutoInvoice] Background order invoice queue failed:', err.message);
       });
     } catch {
       // Ignored if invoice service is not available

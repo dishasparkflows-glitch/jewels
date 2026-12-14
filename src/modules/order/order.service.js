@@ -11,6 +11,13 @@ const productGroupService = require('../productGroup/productGroup.service');
 const { sendEmail } = require('../../utils/emailService');
 const { generateInvoicePDF } = require('../../utils/invoiceGenerator');
 const { getInvoiceEmailHtml } = require('../../template');
+const { getCompanyName, getCompanyPrefix } = require('../../utils/brand');
+const {
+  enqueueOrderInvoiceEmail,
+  enqueueOrderInvoiceWhatsApp,
+  enqueueWhatsAppNotification,
+  WHATSAPP_JOB_NAMES,
+} = require('../../queues/notification.queue');
 const { isTestPaymentUser } = require('../../utils/testPaymentUtils');
 const ApiError = require('../../utils/ApiError');
 const { PORT, NODE_ENV, URL } = require('../../config/env');
@@ -191,9 +198,9 @@ class OrderService {
         );
       }
 
-      // Automated Dispatch: Generate PDF invoice and deliver to customer email in background
-      this.dispatchInvoice(order._id, ['email']).catch((err) => {
-        console.warn('[AutoInvoice] Background order invoice dispatch failed:', err.message);
+      // Automated Dispatch: Queue PDF invoice email delivery
+      this.enqueueInvoiceDispatch(order._id, ['email']).catch((err) => {
+        console.warn('[AutoInvoice] Background order invoice queue failed:', err.message);
       });
     }
     */
@@ -215,9 +222,9 @@ class OrderService {
       );
     }
 
-    // Automated Dispatch: Generate PDF invoice and deliver to customer email in background
-    this.dispatchInvoice(order._id, ['email']).catch((err) => {
-      console.warn('[AutoInvoice] Background order invoice dispatch failed:', err.message);
+    // Automated Dispatch: Queue PDF invoice email delivery
+    this.enqueueInvoiceDispatch(order._id, ['email']).catch((err) => {
+      console.warn('[AutoInvoice] Background order invoice queue failed:', err.message);
     });
 
     return {
@@ -264,19 +271,24 @@ class OrderService {
     return { order, pdfBuffer, filename };
   }
 
-  // ------------------------------- dispatch invoice ----------------------------
-  async dispatchInvoice(orderId, methods = ['email', 'whatsapp'], requestOrigin = null) {
+  // ------------------------------- execute invoice email job ----------------------------
+  async executeInvoiceEmailDispatch(orderId, requestOrigin = null) {
     const order = await this.getOrderForInvoice(orderId);
+    const recipientEmail =
+      order.customer?.email ||
+      order.shippingAddress?.email ||
+      order.userId?.auth?.email;
+
+    if (!recipientEmail) {
+      return { skipped: true, reason: 'No recipient email found for this order.' };
+    }
+
     const setting = await this.getStoreSetting();
     const pdfBuffer = await generateInvoicePDF(order, { setting });
-
-    const { getCompanyName, getCompanyPrefix } = require('../../utils/brand');
     const brandName = getCompanyName(setting);
     const brandPrefix = getCompanyPrefix(setting);
     const safeOrderNum = (order.orderNumber || 'ORD').replace(/[^a-zA-Z0-9_-]/g, '_');
     const filename = `${brandPrefix}_INVOICE_${safeOrderNum}.pdf`;
-    const dispatched = [];
-    const errors = [];
 
     const rawBaseUrl =
       NODE_ENV === 'production'
@@ -286,7 +298,70 @@ class OrderService {
     const accessToken = generateOrderAccessToken(order);
     const invoiceUrl = `${cleanBaseUrl}/api/orders/${order._id}/invoice?token=${encodeURIComponent(accessToken)}`;
 
-    // 1. Email Dispatch
+    await sendEmail({
+      to: recipientEmail,
+      subject: `${brandName}: Invoice for Order #${order.orderNumber}`,
+      text: `Dear Customer,\n\nPlease find attached your tax invoice for Order #${order.orderNumber}.\n\nThank you for choosing ${brandName}.\n\nWarm regards,\n${brandName} Team`,
+      html: getInvoiceEmailHtml({ order, setting, invoiceUrl }),
+      attachments: [
+        {
+          filename,
+          content: pdfBuffer,
+        },
+      ],
+    });
+
+    return { sent: true, to: recipientEmail };
+  }
+
+  // ------------------------------- execute invoice WhatsApp job ----------------------------
+  async executeInvoiceWhatsAppDispatch(orderId) {
+    const order = await this.getOrderForInvoice(orderId);
+    const recipientPhone =
+      order.customer?.phone ||
+      order.shippingAddress?.phone;
+
+    if (!recipientPhone) {
+      return { skipped: true, reason: 'No recipient phone number found for this order.' };
+    }
+
+    const recipientName = [
+      order.customer?.firstName || order.shippingAddress?.firstName,
+      order.customer?.lastName || order.shippingAddress?.lastName,
+    ]
+      .filter(Boolean)
+      .join(' ')
+      .trim();
+
+    const waResult = await whatsappService.sendWhatsAppInvoice(
+      recipientPhone,
+      null,
+      order.orderNumber,
+      {
+        customerId: order.userId || null,
+        recipientName,
+      }
+    );
+
+    if (!waResult?.success) {
+      throw new Error(waResult?.error || 'Failed to dispatch WhatsApp invoice notification');
+    }
+
+    return { sent: true, to: recipientPhone };
+  }
+
+  // ------------------------------- queue background invoice dispatch ----------------------------
+  async enqueueInvoiceDispatch(orderId, methods = ['email'], requestOrigin = null) {
+    return this.dispatchInvoice(orderId, methods, requestOrigin);
+  }
+
+  // ------------------------------- dispatch invoice (queued) ----------------------------
+  async dispatchInvoice(orderId, methods = ['email', 'whatsapp'], requestOrigin = null) {
+    const order = await this.getOrderForInvoice(orderId);
+    const dispatched = [];
+    const errors = [];
+
+    // 1. Queue Email Dispatch
     if (methods.includes('email')) {
       const recipientEmail =
         order.customer?.email ||
@@ -295,21 +370,10 @@ class OrderService {
 
       if (recipientEmail) {
         try {
-          await sendEmail({
-            to: recipientEmail,
-            subject: `${brandName}: Invoice for Order #${order.orderNumber}`,
-            text: `Dear Customer,\n\nPlease find attached your tax invoice for Order #${order.orderNumber}.\n\nThank you for choosing ${brandName}.\n\nWarm regards,\n${brandName} Team`,
-            html: getInvoiceEmailHtml({ order, setting, invoiceUrl }),
-            attachments: [
-              {
-                filename,
-                content: pdfBuffer,
-              },
-            ],
-          });
+          await enqueueOrderInvoiceEmail({ orderId: order._id, requestOrigin });
           dispatched.push('email');
         } catch (err) {
-          console.error('[OrderService] Invoice email dispatch failed:', err.message);
+          console.error('[OrderService] Invoice email enqueue failed:', err.message);
           errors.push(`Email error: ${err.message}`);
         }
       } else {
@@ -317,7 +381,7 @@ class OrderService {
       }
     }
 
-    // 2. WhatsApp Dispatch
+    // 2. Queue WhatsApp Dispatch
     if (methods.includes('whatsapp')) {
       const recipientPhone =
         order.customer?.phone ||
@@ -325,29 +389,10 @@ class OrderService {
 
       if (recipientPhone) {
         try {
-          const recipientName = [
-            order.customer?.firstName || order.shippingAddress?.firstName,
-            order.customer?.lastName || order.shippingAddress?.lastName,
-          ]
-            .filter(Boolean)
-            .join(' ')
-            .trim();
-          const waResult = await whatsappService.sendWhatsAppInvoice(
-            recipientPhone,
-            pdfBuffer,
-            order.orderNumber,
-            {
-              customerId: order.userId || null,
-              recipientName,
-            }
-          );
-          if (waResult?.success) {
-            dispatched.push('whatsapp');
-          } else {
-            errors.push(`WhatsApp error: ${waResult?.error || 'Failed to dispatch WhatsApp message'}`);
-          }
+          await enqueueOrderInvoiceWhatsApp({ orderId: order._id });
+          dispatched.push('whatsapp');
         } catch (err) {
-          console.error('[OrderService] Invoice WhatsApp dispatch failed:', err.message);
+          console.error('[OrderService] Invoice WhatsApp enqueue failed:', err.message);
           errors.push(`WhatsApp error: ${err.message}`);
         }
       } else {
@@ -359,8 +404,8 @@ class OrderService {
       orderId: order._id,
       orderNumber: order.orderNumber,
       dispatched,
+      queued: true,
       errors: errors.length > 0 ? errors : null,
-      pdfBuffer,
     };
   }
 
@@ -619,6 +664,14 @@ class OrderService {
       }
     }
 
+    if (normalizedStatus !== previousStatus && (order.customer?.phone || order.shippingAddress?.phone)) {
+      enqueueWhatsAppNotification(WHATSAPP_JOB_NAMES.ORDER_STATUS_UPDATE, {
+        orderId: String(order._id),
+      }).catch((err) => {
+        console.warn('[OrderService] Status WhatsApp queue enqueue failed:', err.message);
+      });
+    }
+
     return order;
   }
 
@@ -653,6 +706,13 @@ class OrderService {
     order.orderTimeline.cancelled.by = user?._id || user?.id || null;
 
     await order.save();
+    if (order.customer?.phone || order.shippingAddress?.phone) {
+      enqueueWhatsAppNotification(WHATSAPP_JOB_NAMES.ORDER_STATUS_UPDATE, {
+        orderId: String(order._id),
+      }).catch((err) => {
+        console.warn('[OrderService] Cancel WhatsApp queue enqueue failed:', err.message);
+      });
+    }
     return order;
   }
 

@@ -1,6 +1,6 @@
 const CustomInquiry = require('./customInquiry.model');
 const { escapeRegex } = require('../../utils/string');
-const whatsappService = require('../whatsapp/whatsapp.service');
+const { enqueueWhatsAppNotification, WHATSAPP_JOB_NAMES } = require('../../queues/notification.queue');
 const ApiError = require('../../utils/ApiError');
 const { getPagination, getPaginationMeta } = require('../../utils/pagination');
 
@@ -10,9 +10,12 @@ class CustomInquiryService {
     const created = await CustomInquiry.create(data);
 
     try {
-      await whatsappService.sendCustomInquiryNotification(created);
+      await enqueueWhatsAppNotification(
+        WHATSAPP_JOB_NAMES.CUSTOM_INQUIRY,
+        created.toObject ? created.toObject() : created
+      );
     } catch (waErr) {
-      console.warn('[CustomInquiryService] WhatsApp notification notice:', waErr.message);
+      console.warn('[CustomInquiryService] WhatsApp queue enqueue failed:', waErr.message);
     }
 
     return created;

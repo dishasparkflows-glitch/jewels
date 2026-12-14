@@ -3,7 +3,7 @@ const ApiResponse = require('../../utils/ApiResponse');
 const ApiError = require('../../utils/ApiError');
 const logisticsService = require('./logistics.service');
 const Order = require('../order/order.model');
-const whatsappService = require('../whatsapp/whatsapp.service');
+const { enqueueWhatsAppNotification, WHATSAPP_JOB_NAMES } = require('../../queues/notification.queue');
 
 class LogisticsController {
   // ------------------------------- get public config ----------------------------
@@ -122,13 +122,13 @@ class LogisticsController {
 
     await order.save();
 
-    // Trigger WhatsApp status notification
+    // Queue WhatsApp status notification
     if (order.customer?.phone) {
-      try {
-        await whatsappService.sendOrderStatusUpdate(order);
-      } catch (waErr) {
-        console.warn('[Logistics Webhook] WhatsApp dispatch deferred:', waErr.message);
-      }
+      enqueueWhatsAppNotification(WHATSAPP_JOB_NAMES.ORDER_STATUS_UPDATE, {
+        orderId: String(order._id),
+      }).catch((waErr) => {
+        console.warn('[Logistics Webhook] WhatsApp queue enqueue failed:', waErr.message);
+      });
     }
 
     return res.status(200).json({ success: true, message: 'Carrier event processed' });

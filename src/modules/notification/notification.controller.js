@@ -1,6 +1,7 @@
 const notificationService = require('./notification.service');
 const catchAsync = require('../../utils/catchAsync');
 const ApiResponse = require('../../utils/ApiResponse');
+const { getNotificationQueueStats } = require('../../queues/notification.queue');
 
 // ------------------------------- get all notifications ----------------------------
 const getAll = catchAsync(async (req, res) => {
@@ -38,4 +39,10 @@ const bulkDelete = catchAsync(async (req, res) => {
   return ApiResponse.success(res, result, `${result.deletedCount} notification(s) deleted`);
 });
 
-module.exports = { getAll, markAsRead, markAllAsRead, getUnreadCount, remove, bulkDelete };
+// ------------------------------- get queue status ----------------------------
+const getQueueStatus = catchAsync(async (req, res) => {
+  const stats = await getNotificationQueueStats();
+  return ApiResponse.success(res, stats, 'Notification queue status retrieved');
+});
+
+module.exports = { getAll, markAsRead, markAllAsRead, getUnreadCount, remove, bulkDelete, getQueueStatus };

@@ -206,6 +206,17 @@ class TenantService {
       );
     }
 
+    const adminSeedResult = await syncTenantReferenceData(
+      { _id: newTenantId, name, databaseUrl },
+      ['users']
+    );
+    if (adminSeedResult?.error) {
+      throw new ApiError(
+        400,
+        `Failed to seed default admin user into tenant database: ${adminSeedResult.error}`
+      );
+    }
+
     const created = await Tenant.create({
       _id: newTenantId,
       name,
@@ -222,6 +233,7 @@ class TenantService {
     invalidateTenantLookupCache();
     const result = this.withEncryptedDatabaseUrl(populated || created);
     result.moduleSync = syncResult;
+    result.adminUserSeed = adminSeedResult;
     return result;
   }
 

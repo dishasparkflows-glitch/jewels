@@ -23,6 +23,7 @@ const Currency = require('../currency/currency.model');
 const CodSequence = require('../codSequence/codSequence.model');
 const { TopAnnouncement } = require('../topAnnouncement/topAnnouncement.model');
 const SeasonalEffect = require('../seasonalEffect/seasonalEffect.model');
+const User = require('../user/user.model');
 
 const REFERENCE_MODELS = [
   Category,
@@ -47,6 +48,7 @@ const REFERENCE_MODELS = [
   CodSequence,
   TopAnnouncement,
   SeasonalEffect,
+  User,
 ];
 
 const IMAGE_FIELD_NAMES = new Set([
@@ -102,14 +104,28 @@ const ACTIVE_FILTER = {
   $or: [{ 'meta.deletedAt': null }, { 'meta.deletedAt': { $exists: false } }],
 };
 
+function getModelSyncFilter(colName = '') {
+  if (colName === 'users') {
+    return {
+      $and: [ACTIVE_FILTER, { role: { $in: ['super_admin', 'admin'] } }],
+    };
+  }
+  return ACTIVE_FILTER;
+}
+
 function formatCollectionLabel(colName = '') {
+  if (colName === 'users') {
+    return 'Users (Default Admin)';
+  }
   return String(colName)
     .replace(/_/g, ' ')
     .replace(/\b\w/g, (ch) => ch.toUpperCase());
 }
 
 function summarizeDoc(doc = {}) {
+  const fullName = [doc.profile?.firstName, doc.profile?.lastName].filter(Boolean).join(' ').trim();
   const primary =
+    fullName ||
     doc.name ||
     doc.title ||
     doc.message ||
@@ -122,10 +138,12 @@ function summarizeDoc(doc = {}) {
     doc.shape ||
     doc.color ||
     doc.clarity ||
+    doc.auth?.email ||
     doc.slug ||
     String(doc._id || '');
 
   const secondary =
+    (doc.auth?.email ? `${doc.auth.email}${doc.role ? ` (${doc.role})` : ''}` : '') ||
     doc.slug ||
     doc.key ||
     doc.code ||
@@ -165,11 +183,12 @@ async function getTenantSeedPreview(tenant) {
     const tables = await Promise.all(
       REFERENCE_MODELS.map(async (Model) => {
         const colName = Model.collection.collectionName;
+        const queryFilter = getModelSyncFilter(colName);
         const [centralCount, sampleDocs, targetCount] = await Promise.all([
-          Model.countDocuments(ACTIVE_FILTER),
-          Model.find(ACTIVE_FILTER).limit(100).lean(),
+          Model.countDocuments(queryFilter),
+          Model.find(queryFilter).limit(100).lean(),
           tenantConn
-            ? tenantConn.db.collection(colName).countDocuments(ACTIVE_FILTER).catch(() => null)
+            ? tenantConn.db.collection(colName).countDocuments(queryFilter).catch(() => null)
             : Promise.resolve(null),
         ]);
 
@@ -249,7 +268,12 @@ async function syncTenantReferenceData(tenant, selectedCollections = null) {
     await Promise.all(
       modelsToSync.map(async (Model) => {
         const colName = Model.collection.collectionName;
-        const docs = await Model.find(ACTIVE_FILTER).lean();
+        const queryFilter = getModelSyncFilter(colName);
+        const query = Model.find(queryFilter);
+        if (colName === 'users') {
+          query.select('+auth.password');
+        }
+        const docs = await query.lean();
         if (!docs.length) {
           counts[colName] = 0;
           return;

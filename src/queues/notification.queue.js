@@ -1,5 +1,6 @@
 const { Queue } = require('bullmq');
 const { getBullConnectionOptions } = require('./redisConnection');
+const { getRequestContext } = require('../utils/context');
 const {
   EMAIL_JOB_NAMES,
   WHATSAPP_JOB_NAMES,
@@ -89,17 +90,23 @@ function runDirectAsync(label, handler) {
   });
 }
 
+function withCurrentTenantOwner(payload = {}) {
+  if (payload && payload._ownerId !== undefined) return payload;
+  const ownerId = getRequestContext('ownerId');
+  return ownerId ? { ...payload, _ownerId: String(ownerId) } : payload;
+}
+
 /**
  * Enqueues a generic outbound email job.
  */
 async function enqueueEmail(mailOptions = {}, jobOptions = {}) {
   const { emailQueue: queue } = getQueues();
-  const payload = {
+  const payload = withCurrentTenantOwner({
     ...mailOptions,
     ...(Array.isArray(mailOptions.attachments)
       ? { attachments: serializeAttachments(mailOptions.attachments) }
       : {}),
-  };
+  });
 
   if (!queue) {
     runDirectAsync(EMAIL_JOB_NAMES.SEND_EMAIL, () =>
@@ -117,7 +124,7 @@ async function enqueueEmail(mailOptions = {}, jobOptions = {}) {
  */
 async function enqueueOrderInvoiceEmail({ orderId, requestOrigin = null }, jobOptions = {}) {
   const { emailQueue: queue } = getQueues();
-  const payload = { orderId: String(orderId), requestOrigin };
+  const payload = withCurrentTenantOwner({ orderId: String(orderId), requestOrigin });
 
   if (!queue) {
     runDirectAsync(EMAIL_JOB_NAMES.ORDER_INVOICE_EMAIL, () =>
@@ -146,13 +153,14 @@ async function enqueueOrderInvoiceWhatsApp({ orderId }, jobOptions = {}) {
  */
 async function enqueueWhatsAppNotification(jobName, payload = {}, jobOptions = {}) {
   const { whatsappQueue: queue } = getQueues();
+  const scopedPayload = withCurrentTenantOwner(payload);
 
   if (!queue) {
-    runDirectAsync(jobName, () => processWhatsAppJob(jobName, payload));
+    runDirectAsync(jobName, () => processWhatsAppJob(jobName, scopedPayload));
     return { queued: false, mode: 'direct' };
   }
 
-  const job = await queue.add(jobName, payload, jobOptions);
+  const job = await queue.add(jobName, scopedPayload, jobOptions);
   return { queued: true, queue: WHATSAPP_QUEUE_NAME, jobId: job.id };
 }
 

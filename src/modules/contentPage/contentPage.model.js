@@ -26,6 +26,12 @@ const certificateItemSchema = new mongoose.Schema({
 
 const contentPageSchema = new mongoose.Schema(
   {
+    ownerId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Owner',
+      default: null,
+      index: true,
+    },
     title: {
       type: String,
       required: [true, 'Please provide a page title'],

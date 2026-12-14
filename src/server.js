@@ -13,6 +13,7 @@ const http = require('http');
 const { initViewerSocket } = require('./socket/viewers.socket');
 const { initNotificationQueues, closeNotificationQueues } = require('./queues/notification.queue');
 const { startNotificationWorkers, stopNotificationWorkers } = require('./queues/notification.worker');
+const tenantDbManager = require('./db/tenantDbManager');
 
 // Connect to MongoDB and start server
 connectDB().then(async () => {
@@ -57,12 +58,13 @@ process.on('uncaughtException', (err) => {
   console.error('💥 Uncaught Exception:', err?.stack || err?.message || err);
 });
 
-async function shutdownQueues(signal) {
-  console.log(`\n🛑 ${signal} received, closing notification workers and queues...`);
+async function shutdownServer(signal) {
+  console.log(`\n🛑 ${signal} received, shutting down workers, queues, and tenant DB pools...`);
   await stopNotificationWorkers();
   await closeNotificationQueues();
+  await tenantDbManager.closeAllTenantConnections();
   process.exit(0);
 }
 
-process.on('SIGINT', () => shutdownQueues('SIGINT'));
-process.on('SIGTERM', () => shutdownQueues('SIGTERM'));
+process.on('SIGINT', () => shutdownServer('SIGINT'));
+process.on('SIGTERM', () => shutdownServer('SIGTERM'));

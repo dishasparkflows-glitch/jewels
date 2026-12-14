@@ -53,6 +53,12 @@ const sizingConfigSchema = new mongoose.Schema(
 
 const categorySchema = new mongoose.Schema(
   {
+    ownerId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Owner',
+      default: null,
+      index: true,
+    },
     name: {
       type: String,
       required: [true, 'Please add a category name'],

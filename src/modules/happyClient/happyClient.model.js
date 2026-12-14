@@ -2,6 +2,12 @@ const mongoose = require('mongoose');
 
 const happyClientSchema = new mongoose.Schema(
   {
+    ownerId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Owner',
+      default: null,
+      index: true,
+    },
     image: {
       url: { type: String, required: true, trim: true },
       key: { type: String, default: '', trim: true },

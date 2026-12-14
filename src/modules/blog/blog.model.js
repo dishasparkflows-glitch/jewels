@@ -69,6 +69,12 @@ const seoSchema = new mongoose.Schema(
 
 const blogSchema = new mongoose.Schema(
   {
+    ownerId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Owner',
+      default: null,
+      index: true,
+    },
     basicInfo: {
       type: basicInfoSchema,
       required: true,

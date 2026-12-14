@@ -2,6 +2,12 @@ const mongoose = require('mongoose');
 
 const topAnnouncementSchema = new mongoose.Schema(
   {
+    ownerId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Owner',
+      default: null,
+      index: true,
+    },
     message: {
       type: String,
       required: [true, 'Please provide an announcement message'],

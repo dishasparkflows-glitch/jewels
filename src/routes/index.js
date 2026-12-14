@@ -66,7 +66,11 @@ const newsletterRoutes = require('../modules/newsletter/newsletter.routes');
 const seasonalEffectRoutes = require('../modules/seasonalEffect/seasonalEffect.routes');
 const featuredInRoutes = require('../modules/featuredIn/featuredIn.routes');
 const happyClientRoutes = require('../modules/happyClient/happyClient.routes');
+const tenantMiddleware = require('../middleware/tenant.middleware');
 const moduleAccessMiddleware = require('../middleware/moduleAccess.middleware');
+
+// Resolve website owner by incoming domain and bind isolated tenant MongoDB connection
+router.use(tenantMiddleware);
 
 // Enforce owner-level module access restrictions when active
 router.use(moduleAccessMiddleware);

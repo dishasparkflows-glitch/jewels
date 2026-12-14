@@ -99,6 +99,12 @@ const orderTimelineSchema = new mongoose.Schema(
 
 const orderSchema = new mongoose.Schema(
   {
+    ownerId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Owner',
+      default: null,
+      index: true,
+    },
     orderNumber: {
       type: String,
       required: true,

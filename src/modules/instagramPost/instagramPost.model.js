@@ -2,6 +2,12 @@ const mongoose = require('mongoose');
 
 const instagramPostSchema = new mongoose.Schema(
   {
+    ownerId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Owner',
+      default: null,
+      index: true,
+    },
     url: {
       type: String,
       required: [true, 'Please provide Instagram post URL'],

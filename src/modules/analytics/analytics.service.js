@@ -5,6 +5,7 @@ const { BetaAnalyticsDataClient } = require('@google-analytics/data');
 const { GoogleAuth } = require('google-auth-library');
 const { GOOGLE } = require('../../config/constants');
 const ApiError = require('../../utils/ApiError');
+const { getRequestContext } = require('../../utils/context');
 
 const Product = require('../product/product.model');
 const User = require('../user/user.model');
@@ -17,12 +18,18 @@ const Order = require('../order/order.model');
 const reportCache = new Map();
 const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes TTL
 
+function scopeReportCacheKey(cacheKey) {
+  const scope = String(getRequestContext('ownerId') || 'master');
+  return `${scope}::${cacheKey}`;
+}
+
 // ------------------------------- get cached report ----------------------------
 function getCachedReport(cacheKey) {
-  const entry = reportCache.get(cacheKey);
+  const scopedKey = scopeReportCacheKey(cacheKey);
+  const entry = reportCache.get(scopedKey);
   if (!entry) return null;
   if (Date.now() - entry.timestamp > CACHE_TTL_MS) {
-    reportCache.delete(cacheKey);
+    reportCache.delete(scopedKey);
     return null;
   }
   return entry.data;
@@ -34,7 +41,7 @@ function setCachedReport(cacheKey, data) {
     const oldestKey = reportCache.keys().next().value;
     reportCache.delete(oldestKey);
   }
-  reportCache.set(cacheKey, { timestamp: Date.now(), data });
+  reportCache.set(scopeReportCacheKey(cacheKey), { timestamp: Date.now(), data });
 }
 
 // ------------------------------- clear report cache ----------------------------

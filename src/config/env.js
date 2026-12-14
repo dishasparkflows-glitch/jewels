@@ -5,6 +5,15 @@ module.exports = {
   PORT: process.env.PORT || 9900,
   NODE_ENV: process.env.NODE_ENV || 'development',
   STORE_NAME: process.env.STORE_NAME || 'Jewels',
+  TRUST_PROXY: process.env.TRUST_PROXY || 'false',
+  MASTER_DOMAINS: process.env.MASTER_DOMAINS || '',
+
+  // Tenant MongoDB Pool & Limits
+  TENANT_DB_MAX_CONNECTIONS: Number(process.env.TENANT_DB_MAX_CONNECTIONS) || 50,
+  TENANT_DB_MAX_POOL_SIZE: Number(process.env.TENANT_DB_MAX_POOL_SIZE) || 10,
+  TENANT_DB_MIN_POOL_SIZE: Number(process.env.TENANT_DB_MIN_POOL_SIZE) || 1,
+  TENANT_DB_CONNECT_TIMEOUT_MS: Number(process.env.TENANT_DB_CONNECT_TIMEOUT_MS) || 8000,
+  TENANT_DB_SERVER_SELECTION_TIMEOUT_MS: Number(process.env.TENANT_DB_SERVER_SELECTION_TIMEOUT_MS) || 8000,
 
   // URL
   URL: {

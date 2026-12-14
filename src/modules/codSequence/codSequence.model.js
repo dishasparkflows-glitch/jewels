@@ -2,6 +2,12 @@ const mongoose = require('mongoose');
 
 const codSequenceSchema = new mongoose.Schema(
   {
+    ownerId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Owner',
+      default: null,
+      index: true,
+    },
     uptoAmount: {
       type: Number,
       required: [true, 'Please provide an upto amount'],

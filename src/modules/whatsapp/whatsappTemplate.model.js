@@ -40,6 +40,12 @@ const variableSchema = new mongoose.Schema(
 
 const whatsAppTemplateSchema = new mongoose.Schema(
   {
+    ownerId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Owner',
+      default: null,
+      index: true,
+    },
     template: {
       name: {
         type: String,

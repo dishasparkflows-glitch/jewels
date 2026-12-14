@@ -1,6 +1,7 @@
 const Redis = require('ioredis');
 const { CACHE_TTL, REDIS_URL } = require('../config/constants');
 const { invalidateByPattern } = require('./storefrontCache');
+const { getRequestContext } = require('./context');
 
 /**
  * Production-ready Redis Client utility.
@@ -199,6 +200,13 @@ class RedisClient {
     }
   }
 
+  _scopeKey(key) {
+    const rawKey = String(key || '');
+    if (!rawKey || rawKey.startsWith('tenant:')) return rawKey;
+    const ownerId = getRequestContext('ownerId');
+    return ownerId ? `tenant:${ownerId}:${rawKey}` : rawKey;
+  }
+
   /**
    * Retrieves a cached value by key. Auto-deserializes JSON objects and arrays.
    *
@@ -211,7 +219,7 @@ class RedisClient {
         const ready = await this.ensureReady();
         if (!ready) return null;
       }
-      const value = await this.client.get(key);
+      const value = await this.client.get(this._scopeKey(key));
       if (value === null) return null;
       return this._deserialize(value);
     } catch (error) {
@@ -234,11 +242,12 @@ class RedisClient {
         const ready = await this.ensureReady();
         if (!ready) return false;
       }
+      const scopedKey = this._scopeKey(key);
       const serialized = this._serialize(value);
       if (ttl && Number.isInteger(Number(ttl)) && Number(ttl) > 0) {
-        await this.client.set(key, serialized, 'EX', Number(ttl));
+        await this.client.set(scopedKey, serialized, 'EX', Number(ttl));
       } else {
-        await this.client.set(key, serialized);
+        await this.client.set(scopedKey, serialized);
       }
       return true;
     } catch (error) {
@@ -259,7 +268,7 @@ class RedisClient {
         const ready = await this.ensureReady();
         if (!ready) return false;
       }
-      const targetKeys = keys.flat().filter(Boolean);
+      const targetKeys = keys.flat().filter(Boolean).map((k) => this._scopeKey(k));
       if (targetKeys.length === 0) return true;
 
       const count = await this.client.del(...targetKeys);
@@ -287,7 +296,7 @@ class RedisClient {
       return new Promise((resolve, reject) => {
         const matchingKeys = [];
         const stream = this.client.scanStream({
-          match: pattern,
+          match: this._scopeKey(pattern),
           count: 100,
         });
 

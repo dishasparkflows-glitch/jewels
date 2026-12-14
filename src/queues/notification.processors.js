@@ -1,3 +1,6 @@
+const { asyncLocalStorage } = require('../utils/context');
+const tenantDbManager = require('../db/tenantDbManager');
+
 const EMAIL_JOB_NAMES = {
   SEND_EMAIL: 'send-email',
   ORDER_INVOICE_EMAIL: 'order-invoice-email',
@@ -26,63 +29,84 @@ function rehydrateAttachments(attachments = []) {
   });
 }
 
+async function runWithTenantScope(data, fn) {
+  const ownerId = data?._ownerId ? String(data._ownerId) : null;
+  if (!ownerId) {
+    return fn();
+  }
+  const tenantDb = await tenantDbManager.getTenantConnectionByOwnerId(ownerId);
+  if (!tenantDb) {
+    throw new Error(`Tenant database unavailable or owner inactive (${ownerId})`);
+  }
+  const store = new Map([
+    ['ownerId', ownerId],
+    ['tenantDb', tenantDb],
+  ]);
+  return asyncLocalStorage.run(store, fn);
+}
+
 async function processEmailJob(jobName, data = {}) {
-  if (jobName === EMAIL_JOB_NAMES.SEND_EMAIL) {
-    const { sendEmail } = require('../utils/emailService');
-    const mailOptions = {
-      ...data,
-      ...(Array.isArray(data.attachments)
-        ? { attachments: rehydrateAttachments(data.attachments) }
-        : {}),
-    };
-    return sendEmail(mailOptions);
-  }
+  return runWithTenantScope(data, async () => {
+    if (jobName === EMAIL_JOB_NAMES.SEND_EMAIL) {
+      const { sendEmail } = require('../utils/emailService');
+      const mailOptions = {
+        ...data,
+        ...(Array.isArray(data.attachments)
+          ? { attachments: rehydrateAttachments(data.attachments) }
+          : {}),
+      };
+      delete mailOptions._ownerId;
+      return sendEmail(mailOptions);
+    }
 
-  if (jobName === EMAIL_JOB_NAMES.ORDER_INVOICE_EMAIL) {
-    const orderService = require('../modules/order/order.service');
-    return orderService.executeInvoiceEmailDispatch(data.orderId, data.requestOrigin || null);
-  }
+    if (jobName === EMAIL_JOB_NAMES.ORDER_INVOICE_EMAIL) {
+      const orderService = require('../modules/order/order.service');
+      return orderService.executeInvoiceEmailDispatch(data.orderId, data.requestOrigin || null);
+    }
 
-  throw new Error(`Unknown email queue job: ${jobName}`);
+    throw new Error(`Unknown email queue job: ${jobName}`);
+  });
 }
 
 async function processWhatsAppJob(jobName, data = {}) {
-  const whatsappService = require('../modules/whatsapp/whatsapp.service');
+  return runWithTenantScope(data, async () => {
+    const whatsappService = require('../modules/whatsapp/whatsapp.service');
 
-  if (jobName === WHATSAPP_JOB_NAMES.ORDER_INVOICE_WHATSAPP) {
-    const orderService = require('../modules/order/order.service');
-    return orderService.executeInvoiceWhatsAppDispatch(data.orderId);
-  }
-
-  if (jobName === WHATSAPP_JOB_NAMES.ORDER_STATUS_UPDATE) {
-    let order = data.order;
-    if (!order && data.orderId) {
-      const Order = require('../modules/order/order.model');
-      order = await Order.findById(data.orderId).lean();
+    if (jobName === WHATSAPP_JOB_NAMES.ORDER_INVOICE_WHATSAPP) {
+      const orderService = require('../modules/order/order.service');
+      return orderService.executeInvoiceWhatsAppDispatch(data.orderId);
     }
-    if (!order) {
-      throw new Error(`Order not found for WhatsApp status update (${data.orderId || 'unknown'})`);
+
+    if (jobName === WHATSAPP_JOB_NAMES.ORDER_STATUS_UPDATE) {
+      let order = data.order;
+      if (!order && data.orderId) {
+        const Order = require('../modules/order/order.model');
+        order = await Order.findById(data.orderId).lean();
+      }
+      if (!order) {
+        throw new Error(`Order not found for WhatsApp status update (${data.orderId || 'unknown'})`);
+      }
+      return whatsappService.sendOrderStatusUpdate(order);
     }
-    return whatsappService.sendOrderStatusUpdate(order);
-  }
 
-  if (jobName === WHATSAPP_JOB_NAMES.CUSTOM_INQUIRY) {
-    return whatsappService.sendCustomInquiryNotification(data);
-  }
+    if (jobName === WHATSAPP_JOB_NAMES.CUSTOM_INQUIRY) {
+      return whatsappService.sendCustomInquiryNotification(data);
+    }
 
-  if (jobName === WHATSAPP_JOB_NAMES.APPOINTMENT) {
-    return whatsappService.sendAppointmentNotification(data);
-  }
+    if (jobName === WHATSAPP_JOB_NAMES.APPOINTMENT) {
+      return whatsappService.sendAppointmentNotification(data);
+    }
 
-  if (jobName === WHATSAPP_JOB_NAMES.TEMPLATE_MESSAGE) {
-    return whatsappService.sendTemplateMessage(data);
-  }
+    if (jobName === WHATSAPP_JOB_NAMES.TEMPLATE_MESSAGE) {
+      return whatsappService.sendTemplateMessage(data);
+    }
 
-  if (jobName === WHATSAPP_JOB_NAMES.TEXT_MESSAGE) {
-    return whatsappService.sendTextMessage(data.to, data.message, data.options || {});
-  }
+    if (jobName === WHATSAPP_JOB_NAMES.TEXT_MESSAGE) {
+      return whatsappService.sendTextMessage(data.to, data.message, data.options || {});
+    }
 
-  throw new Error(`Unknown WhatsApp queue job: ${jobName}`);
+    throw new Error(`Unknown WhatsApp queue job: ${jobName}`);
+  });
 }
 
 module.exports = {

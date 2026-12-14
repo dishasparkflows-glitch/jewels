@@ -17,26 +17,29 @@ const {
 const { getEffectivePriceExpression } = require('../product/product.utils');
 const ApiError = require('../../utils/ApiError');
 const { registerCacheInvalidator } = require('../../utils/storefrontCache');
+const { getRequestContext } = require('../../utils/context');
 
 const STOREFRONT_FILTERS_CACHE_TTL_MS = 2 * 60 * 1000;
 const storefrontFiltersCache = new Map();
 const pendingStorefrontFilters = new Map();
 
 function invalidateFilterCache() {
-  storefrontFiltersCache.clear();
-  pendingStorefrontFilters.clear();
+  const ownerId = getRequestContext('ownerId');
+  if (ownerId) {
+    const prefix = `${String(ownerId)}::`;
+    for (const key of storefrontFiltersCache.keys()) {
+      if (key.startsWith(prefix)) storefrontFiltersCache.delete(key);
+    }
+    for (const key of pendingStorefrontFilters.keys()) {
+      if (key.startsWith(prefix)) pendingStorefrontFilters.delete(key);
+    }
+  } else {
+    storefrontFiltersCache.clear();
+    pendingStorefrontFilters.clear();
+  }
 }
 
 registerCacheInvalidator('filters', invalidateFilterCache);
-
-const DEFAULT_PRICE_RANGES = [
-  { label: 'Below ₹10,000', min: null, max: 10000, order: 1 },
-  { label: '₹10,001 - ₹25,000', min: 10001, max: 25000, order: 2 },
-  { label: '₹25,001 - ₹50,000', min: 25001, max: 50000, order: 3 },
-  { label: '₹50,001 - ₹1,00,000', min: 50001, max: 100000, order: 4 },
-  { label: '₹1,00,001 - ₹2,00,000', min: 100001, max: 200000, order: 5 },
-  { label: 'Above ₹2,00,001', min: 200001, max: null, order: 6 },
-];
 
 function isPriceRangeFilter(filterDoc) {
   return (
@@ -418,26 +421,8 @@ async function attachStorefrontOptionCounts(cleanFilters, queryParams = {}, cate
 }
 
 class FilterService {
-  // ------------------------------- ensure default filters exist ----------------------------
-  async ensureDefaultFilters() {
-    try {
-      // Initialize default price ranges on price-range filter if not yet configured
-      await Filter.updateOne(
-        {
-          $or: [{ filterId: 'price-range' }, { key: 'price' }],
-          priceRanges: { $exists: false },
-        },
-        { $set: { priceRanges: DEFAULT_PRICE_RANGES } }
-      );
-    } catch (err) {
-      console.warn('Failed to ensure default filters:', err);
-    }
-  }
-
   // ------------------------------- get filters ----------------------------
   async getFilters(queryParams = {}) {
-    await this.ensureDefaultFilters();
-
     const categoryParam = queryParams.categoryId || queryParams.category || queryParams.categorySlug;
     let targetCategory = null;
 
@@ -578,7 +563,8 @@ class FilterService {
       !categoryKey &&
       !menuItemKey;
 
-    const cacheKey = JSON.stringify({ categoryKey, menuItemKey, includeAllCategories });
+    const tenantScope = String(getRequestContext('ownerId') || 'master');
+    const cacheKey = `${tenantScope}::${JSON.stringify({ categoryKey, menuItemKey, includeAllCategories })}`;
     const cached = storefrontFiltersCache.get(cacheKey);
     if (cached && Date.now() < cached.expiresAt) {
       return cached.data;
@@ -666,7 +652,6 @@ class FilterService {
   }
   // ------------------------------- get all filters with categories ----------------------------
   async getAllFiltersWithCategories() {
-    await this.ensureDefaultFilters();
     const allFilters = await Filter.find({ 'meta.deletedAt': null }).sort({ order: 1 }).lean();
     const allCategories = await Category.find({ 'meta.deletedAt': null })
       .select('_id name slug icon images order')

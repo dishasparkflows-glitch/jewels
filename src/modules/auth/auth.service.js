@@ -10,6 +10,7 @@ const otpService = require('../otp/otp.service');
 const notificationService = require('../notification/notification.service');
 const { enqueueEmail } = require('../../queues/notification.queue');
 const { getPasswordResetHtml } = require('../../template');
+const { getRequestContext } = require('../../utils/context');
 
 class AuthService {
   // ------------------------------- notify admins on customer registration ----------------------------
@@ -43,12 +44,17 @@ class AuthService {
   // ------------------------------- generate auth token ----------------------------
   generateToken(user) {
     const userEmail = user.auth?.email || '';
+    const contextOwnerId = getRequestContext('ownerId');
+    const resolvedOwnerId = user.ownerId
+      ? String(user.ownerId)
+      : (contextOwnerId ? String(contextOwnerId) : null);
+
     return jwt.sign(
       {
         id: user._id,
         email: userEmail,
         role: user.role,
-        ownerId: user.ownerId ? String(user.ownerId) : null,
+        ownerId: resolvedOwnerId,
       },
       JWT.SECRET,
       { expiresIn: JWT.EXPIRES_IN }
@@ -162,7 +168,9 @@ class AuthService {
       });
     }
 
-    // Construct an explicitly whitelisted user payload (prevents role / ownerId / status mass assignment)
+    const contextOwnerId = getRequestContext('ownerId');
+
+    // Construct an explicitly whitelisted user payload (prevents role / status mass assignment)
     const userPayload = {
       profile: {
         firstName,
@@ -178,6 +186,7 @@ class AuthService {
         password,
       },
       role: ROLES.USER,
+      ...(contextOwnerId ? { ownerId: contextOwnerId } : {}),
     };
 
     const user = await User.create(userPayload);
@@ -288,6 +297,7 @@ class AuthService {
 
     if (!user) {
       const fullName = (payload.name || '').trim().split(/\s+/);
+      const contextOwnerId = getRequestContext('ownerId');
       user = await User.create({
         profile: {
           firstName: payload.given_name || fullName[0] || email.split('@')[0],
@@ -300,6 +310,7 @@ class AuthService {
           lastLogin: new Date(),
         },
         role: ROLES.USER,
+        ...(contextOwnerId ? { ownerId: contextOwnerId } : {}),
       });
       await this.notifyAdminsOnNewUser(user, 'google');
     } else {

@@ -102,6 +102,10 @@ class ModuleService {
 
     const allowedSet = new Set(Array.isArray(owner.allowedModules) ? owner.allowedModules : []);
     const ownerActive = owner.status === 'active';
+    const ownerObjId =
+      owner?._id && mongoose.Types.ObjectId.isValid(String(owner._id))
+        ? new mongoose.Types.ObjectId(String(owner._id))
+        : null;
     const now = new Date();
 
     let ownerConn = null;
@@ -135,6 +139,7 @@ class ModuleService {
                 group: mod.group || 'General',
                 path: mod.path || '',
                 status,
+                ...(ownerObjId ? { ownerId: ownerObjId } : {}),
                 'meta.updatedAt': now,
                 'meta.deletedAt': null,
               },
@@ -197,18 +202,22 @@ class ModuleService {
         if (existingSetting) {
           await settingsCol.updateOne(
             { _id: existingSetting._id },
-            { $set: { selectedFrontend: frontendKey } }
+            { $set: { selectedFrontend: frontendKey, ...(ownerObjId ? { ownerId: ownerObjId } : {}) } }
           );
         } else {
           await settingsCol.insertOne({
             selectedFrontend: frontendKey,
+            ...(ownerObjId ? { ownerId: ownerObjId } : {}),
           });
         }
         await ownerConn.db
           .collection('website_theme_settings')
           .updateOne(
             { key: 'storefront' },
-            { $inc: { revision: 1 }, $set: { updatedAt: now } },
+            {
+              $inc: { revision: 1 },
+              $set: { updatedAt: now, ...(ownerObjId ? { ownerId: ownerObjId } : {}) },
+            },
             { upsert: true }
           )
           .catch(() => {});

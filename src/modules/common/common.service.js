@@ -15,16 +15,26 @@ const Product = require('../product/product.model');
 const ApiError = require('../../utils/ApiError');
 const { escapeRegex } = require('../../utils/string');
 const { registerCacheInvalidator } = require('../../utils/storefrontCache');
+const { getRequestContext } = require('../../utils/context');
 
 const BOOTSTRAP_CACHE_TTL_MS = 2 * 60 * 1000;
-let bootstrapCache = null;
-let pendingStaticBootstrap = null;
-let bootstrapEpoch = Date.now();
+const bootstrapCaches = new Map();
+const pendingStaticBootstraps = new Map();
+
+function getBootstrapScopeKey() {
+  return String(getRequestContext('ownerId') || 'master');
+}
 
 function invalidateBootstrapCache() {
-  bootstrapCache = null;
-  pendingStaticBootstrap = null;
-  bootstrapEpoch = Date.now();
+  const ownerId = getRequestContext('ownerId');
+  if (ownerId) {
+    const scope = String(ownerId);
+    bootstrapCaches.delete(scope);
+    pendingStaticBootstraps.delete(scope);
+  } else {
+    bootstrapCaches.clear();
+    pendingStaticBootstraps.clear();
+  }
 }
 
 registerCacheInvalidator('bootstrap', invalidateBootstrapCache);
@@ -250,14 +260,16 @@ class CommonService {
    * lookup lists, gemstone counts, stores) without per-request user/IP state.
    */
   async getStaticBootstrapData() {
-    if (bootstrapCache && Date.now() < bootstrapCache.expiresAt) {
-      return bootstrapCache.data;
+    const scopeKey = getBootstrapScopeKey();
+    const cached = bootstrapCaches.get(scopeKey);
+    if (cached && Date.now() < cached.expiresAt) {
+      return cached.data;
     }
-    if (pendingStaticBootstrap) {
-      return pendingStaticBootstrap;
+    if (pendingStaticBootstraps.has(scopeKey)) {
+      return pendingStaticBootstraps.get(scopeKey);
     }
 
-    pendingStaticBootstrap = (async () => {
+    const requestPromise = (async () => {
       const [
         settingsRes,
         categoriesRes,
@@ -344,17 +356,18 @@ class CommonService {
         stores,
       };
 
-      bootstrapCache = {
+      bootstrapCaches.set(scopeKey, {
         expiresAt: Date.now() + BOOTSTRAP_CACHE_TTL_MS,
         data: staticData,
-      };
+      });
 
       return staticData;
     })().finally(() => {
-      pendingStaticBootstrap = null;
+      pendingStaticBootstraps.delete(scopeKey);
     });
 
-    return pendingStaticBootstrap;
+    pendingStaticBootstraps.set(scopeKey, requestPromise);
+    return requestPromise;
   }
 
   /**

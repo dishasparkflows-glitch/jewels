@@ -111,7 +111,6 @@ const REFERENCE_RULES = {
 };
 
 function getRegisteredModel(modelName) {
-  if (mongoose.models[modelName]) return mongoose.models[modelName];
   try {
     return mongoose.model(modelName);
   } catch {

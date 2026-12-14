@@ -295,11 +295,19 @@ async function syncOwnerReferenceData(owner, selectedCollections = null) {
             }
           }
 
+          const ownerObjId =
+            owner?._id && mongoose.Types.ObjectId.isValid(String(owner._id))
+              ? new mongoose.Types.ObjectId(String(owner._id))
+              : null;
+
           return {
             updateOne: {
               filter: { _id: targetId },
               update: {
-                $set: rest,
+                $set: {
+                  ...rest,
+                  ...(ownerObjId ? { ownerId: ownerObjId } : {}),
+                },
                 $setOnInsert: { _id: targetId },
               },
               upsert: true,

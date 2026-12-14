@@ -6,6 +6,7 @@ const ApiError = require('../../utils/ApiError');
 const ApiResponse = require('../../utils/ApiResponse');
 const catchAsync = require('../../utils/catchAsync');
 const { RECOMPUTE_SECRET_KEY } = require('../../config/env');
+const { getRequestContext } = require('../../utils/context');
 
 const BACKUP_LATEST_COLLECTION = 'products_backup_latest';
 const MAX_ERRORS_LOGGED = 50;
@@ -41,8 +42,13 @@ const createInitialJobState = () => ({
 
 let jobState = createInitialJobState();
 
-const getDbName = () =>
-  mongoose.connection?.db?.databaseName || mongoose.connection?.name || 'unknown';
+const getActiveRawDb = () =>
+  getRequestContext('tenantDb')?.db || mongoose.connection?.db || null;
+
+const getDbName = () => {
+  const conn = getRequestContext('tenantDb') || mongoose.connection;
+  return conn?.db?.databaseName || conn?.name || 'unknown';
+};
 
 const verifyPasskey = (passkey) => {
   if (!RECOMPUTE_SECRET_KEY || !passkey || String(passkey).trim() !== String(RECOMPUTE_SECRET_KEY).trim()) {
@@ -119,7 +125,7 @@ const findSideMasterMatch = (row, sideRates = []) => {
 };
 
 async function createSafetySnapshots() {
-  const rawDb = mongoose.connection.db;
+  const rawDb = getActiveRawDb();
   if (!rawDb) {
     throw new Error('MongoDB connection is not ready');
   }
@@ -281,7 +287,7 @@ class RecomputeController {
   getRecomputeStatus = catchAsync(async (req, res) => {
     let hasLatestBackup = false;
     try {
-      const rawDb = mongoose.connection?.db;
+      const rawDb = getActiveRawDb();
       if (rawDb) {
         const cols = await rawDb.listCollections({ name: BACKUP_LATEST_COLLECTION }).toArray();
         hasLatestBackup = cols.length > 0;
@@ -363,7 +369,7 @@ class RecomputeController {
       throw new ApiError(409, 'Cannot restore backup while recompute job is running');
     }
 
-    const rawDb = mongoose.connection?.db;
+    const rawDb = getActiveRawDb();
     if (!rawDb) {
       throw new ApiError(500, 'Database connection is unavailable');
     }

@@ -22,8 +22,39 @@ function decodeTokenFromRequest(req) {
 }
 
 /**
+ * Verifies whether a decoded JWT belongs to the active request's tenant context.
+ * Prevents cross-tenant token reuse (e.g., Owner 1 token accessing Owner 2, or tenant token hitting Master).
+ */
+function validateTokenTenantBinding(req, decoded) {
+  const tokenOwnerId = decoded?.ownerId ? String(decoded.ownerId) : null;
+  const reqOwnerId = req.owner?._id ? String(req.owner._id) : null;
+
+  if (reqOwnerId) {
+    if (!tokenOwnerId || tokenOwnerId !== reqOwnerId) {
+      return {
+        valid: false,
+        statusCode: 403,
+        message: 'Access denied. Authentication token does not belong to this domain.',
+      };
+    }
+    return { valid: true };
+  }
+
+  // On Master domain, reject tenant-scoped tokens
+  if (tokenOwnerId) {
+    return {
+      valid: false,
+      statusCode: 403,
+      message: 'Access denied. Tenant authentication tokens cannot access Master platform APIs.',
+    };
+  }
+
+  return { valid: true };
+}
+
+/**
  * Resolves the authenticated user from req.headers.authorization
- * using a lean User query.
+ * using a lean User query on the active DB (tenant DB when resolved, Master DB otherwise).
  */
 async function resolveUserFromHeader(req) {
   const { hasToken, decoded, error } = decodeTokenFromRequest(req);
@@ -37,11 +68,24 @@ async function resolveUserFromHeader(req) {
     return { statusCode: 401, message: msg, user: null, decoded: null };
   }
 
+  const tenantCheck = validateTokenTenantBinding(req, decoded);
+  if (!tenantCheck.valid) {
+    return { statusCode: tenantCheck.statusCode, message: tenantCheck.message, user: null, decoded };
+  }
+
   const user = await User.findById(decoded.id)
     .select('-auth.password')
     .lean();
   if (!user) {
     return { statusCode: 401, message: 'Invalid token. User not found.', user: null, decoded };
+  }
+  if (req.owner?._id && user.ownerId && String(user.ownerId) !== String(req.owner._id)) {
+    return {
+      statusCode: 403,
+      message: 'Access denied. User account does not belong to this website owner.',
+      user: null,
+      decoded,
+    };
   }
   if (!user.isActive) {
     return { statusCode: 403, message: 'Account is deactivated. Contact admin.', user: null, decoded };
@@ -100,16 +144,33 @@ const authorize = (...roles) => {
   };
 };
 
-// Optional JWT token authentication - does not block guests
+// Optional JWT token authentication - rejects cross-tenant tokens explicitly, otherwise allows guests
 const optionalAuth = async (req, res, next) => {
   try {
-    const { user } = await resolveUserFromHeader(req);
+    const { hasToken, decoded, error } = decodeTokenFromRequest(req);
+    if (hasToken && !error && decoded) {
+      const tenantCheck = validateTokenTenantBinding(req, decoded);
+      if (!tenantCheck.valid) {
+        return res.status(tenantCheck.statusCode).json({
+          success: false,
+          message: tenantCheck.message,
+        });
+      }
+    }
+
+    const { user, statusCode, message } = await resolveUserFromHeader(req);
+    if (!user && statusCode === 403) {
+      return res.status(403).json({
+        success: false,
+        message,
+      });
+    }
     if (user) {
       req.user = user;
       return runWithUserContext(user, next);
     }
   } catch {
-    // Ignore error for optional authentication
+    // Ignore invalid/expired optional tokens so public guests continue cleanly
   }
   return next();
 };
@@ -120,4 +181,5 @@ module.exports = {
   optionalAuth,
   decodeTokenFromRequest,
   resolveUserFromHeader,
+  validateTokenTenantBinding,
 };

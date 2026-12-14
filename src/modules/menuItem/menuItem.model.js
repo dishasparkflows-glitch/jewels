@@ -2,6 +2,12 @@ const mongoose = require('mongoose');
 
 const menuItemSchema = new mongoose.Schema(
   {
+    ownerId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Owner',
+      default: null,
+      index: true,
+    },
     menuSectionId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'MenuSection',

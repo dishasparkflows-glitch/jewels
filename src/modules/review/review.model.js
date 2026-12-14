@@ -2,6 +2,12 @@ const mongoose = require('mongoose');
 
 const reviewSchema = new mongoose.Schema(
   {
+    ownerId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Owner',
+      default: null,
+      index: true,
+    },
     // Product Association
     productId: {
       type: mongoose.Schema.Types.ObjectId,

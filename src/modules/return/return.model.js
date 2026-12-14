@@ -33,6 +33,12 @@ const returnAddressSchema = new mongoose.Schema(
 
 const returnSchema = new mongoose.Schema(
   {
+    ownerId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Owner',
+      default: null,
+      index: true,
+    },
     returnNumber: {
       type: String,
       required: true,

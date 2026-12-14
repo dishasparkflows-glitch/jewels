@@ -186,19 +186,12 @@ function applyMetaPlugin(schema) {
   });
 }
 
-// Automatically apply metaPlugin ONLY when a top-level model is registered
-if (!mongoose._metaPluginModelIntercepted) {
-  mongoose._metaPluginModelIntercepted = true;
-  const originalModel = mongoose.model.bind(mongoose);
-  mongoose.model = function (name, schema, collection) {
-    if (schema) {
-      const collName = collection || schema.options?.collection;
-      if (!isExcluded(name, collName)) {
-        applyMetaPlugin(schema);
-      }
-    }
-    return originalModel(name, schema, collection);
-  };
+function applyMetaPluginIfNeeded(name, schema, collection) {
+  if (!schema) return;
+  const collName = collection || schema.options?.collection;
+  if (!isExcluded(name, collName)) {
+    applyMetaPlugin(schema);
+  }
 }
 
 function metaPlugin(schema) {
@@ -209,5 +202,6 @@ function metaPlugin(schema) {
 
 module.exports = metaPlugin;
 module.exports.metaPlugin = metaPlugin;
+module.exports.applyMetaPluginIfNeeded = applyMetaPluginIfNeeded;
 module.exports.default = metaPlugin;
 module.exports.EXCLUDED_MODELS = EXCLUDED_MODELS;

@@ -2,6 +2,12 @@ const mongoose = require('mongoose');
 
 const goldPriceSchema = new mongoose.Schema(
   {
+    ownerId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Owner',
+      default: null,
+      index: true,
+    },
     base24KRate: {
       type: Number,
       default: 0,

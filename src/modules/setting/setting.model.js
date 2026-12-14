@@ -23,6 +23,12 @@ const footerLinkSchema = new mongoose.Schema(
 
 const settingSchema = new mongoose.Schema(
   {
+    ownerId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Owner',
+      default: null,
+      index: true,
+    },
     // Business & Identity
     businessDetails: {
       companyName: {      

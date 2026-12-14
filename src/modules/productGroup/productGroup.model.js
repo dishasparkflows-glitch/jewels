@@ -3,6 +3,12 @@ const mongoose = require('mongoose');
 
 const productGroupSchema = new mongoose.Schema(
   {
+    ownerId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Owner',
+      default: null,
+      index: true,
+    },
     groupCode: {
       type: String,
       required: true,

@@ -8,8 +8,9 @@ const { getModulesForApiPath } = require('../modules/owner/owner.modules');
 const ALWAYS_ALLOWED_PREFIXES = ['/auth', '/otp', '/common', '/notifications', '/owners/access', '/owners/modules', '/modules'];
 
 /**
- * Enforces owner-level module access restrictions when an owner context is active
- * (via x-owner-id header or user.ownerId in JWT).
+ * Enforces owner-level module access restrictions.
+ * When `req.owner` is resolved from domain, NEVER trusts frontend `x-owner-id` headers.
+ * On Master domain (`!req.owner`), `x-owner-id` preview is permitted only when authenticated.
  */
 const moduleAccessMiddleware = async (req, res, next) => {
   try {
@@ -19,12 +20,15 @@ const moduleAccessMiddleware = async (req, res, next) => {
       return next();
     }
 
-    let ownerId = req.headers['x-owner-id'] || null;
+    let owner = req.owner || null;
+    let ownerId = owner?._id ? String(owner._id) : null;
 
     if (!ownerId) {
       const { decoded } = decodeTokenFromRequest(req);
       if (decoded?.ownerId) {
         ownerId = decoded.ownerId;
+      } else if (decoded?.role === 'super_admin' && req.headers['x-owner-id']) {
+        ownerId = req.headers['x-owner-id'];
       }
     }
 
@@ -46,9 +50,11 @@ const moduleAccessMiddleware = async (req, res, next) => {
       return next();
     }
 
-    const owner = await Owner.findOne({ _id: ownerId, 'meta.deletedAt': null })
-      .select('name status allowedModules')
-      .lean();
+    if (!owner) {
+      owner = await Owner.findOne({ _id: ownerId, 'meta.deletedAt': null })
+        .select('name status allowedModules')
+        .lean();
+    }
 
     if (!owner || owner.status !== 'active') {
       return res.status(403).json({
@@ -57,7 +63,7 @@ const moduleAccessMiddleware = async (req, res, next) => {
       });
     }
 
-    // Owners management endpoints themselves require explicit 'owners' permission (disabled by default for clients)
+    // Owners management endpoints themselves require Master domain + Super Admin (blocked for tenant contexts)
     if (reqPath === '/owners' || reqPath.startsWith('/owners/')) {
       return res.status(403).json({
         success: false,

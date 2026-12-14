@@ -2,6 +2,12 @@ const mongoose = require('mongoose');
 
 const integrationTokenSchema = new mongoose.Schema(
   {
+    ownerId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Owner',
+      default: null,
+      index: true,
+    },
     provider: {
       type: String,
       required: true,

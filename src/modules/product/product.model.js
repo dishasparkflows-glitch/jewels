@@ -119,6 +119,12 @@ const seoSchema = new mongoose.Schema({
 
 const productSchema = new mongoose.Schema(
   {
+    ownerId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Owner',
+      default: null,
+      index: true,
+    },
     // ── Structured Product Blocks ─────────────────────────────
     basicInfo: {
       type: basicInfoSchema,

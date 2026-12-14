@@ -9,6 +9,12 @@ const basicInfoSchema = new mongoose.Schema({
 
 const diamondSchema = new mongoose.Schema(
   {
+    ownerId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Owner',
+      default: null,
+      index: true,
+    },
     basicInfo: basicInfoSchema,
     price: {
       type: Number,

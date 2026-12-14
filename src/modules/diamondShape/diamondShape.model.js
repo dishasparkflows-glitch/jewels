@@ -2,6 +2,12 @@ const mongoose = require('mongoose');
 
 const diamondShapeSchema = new mongoose.Schema(
   {
+    ownerId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Owner',
+      default: null,
+      index: true,
+    },
     name: {
       type: String,
       required: [true, 'Please provide diamond shape name'],

@@ -326,17 +326,32 @@ class ProductService {
   }
 
   // ------------------------------- caching & background pricing refresh ----------------------------
+  _getTenantCache() {
+    if (!this._tenantCaches) {
+      this._tenantCaches = new Map();
+    }
+    const key = String(getRequestContext('ownerId') || 'master');
+    let entry = this._tenantCaches.get(key);
+    if (!entry) {
+      entry = { lastPricingRefreshAt: 0, certCache: null, vtoCache: null, pricingRefresh: null };
+      this._tenantCaches.set(key, entry);
+    }
+    return entry;
+  }
+
   _invalidateProductCaches() {
-    this._lastPricingRefreshAt = 0;
-    this._certCache = null;
-    this._vtoCache = null;
+    const cache = this._getTenantCache();
+    cache.lastPricingRefreshAt = 0;
+    cache.certCache = null;
+    cache.vtoCache = null;
     invalidateCaches('bootstrap', 'filters');
   }
 
   async _getCachedVtoMap() {
+    const cache = this._getTenantCache();
     const now = Date.now();
-    if (this._vtoCache && now - this._vtoCache.at < 60_000) {
-      return this._vtoCache.value;
+    if (cache.vtoCache && now - cache.vtoCache.at < 60_000) {
+      return cache.vtoCache.value;
     }
     const masters = await VTOMaster.find({ status: 'active', 'meta.deletedAt': null })
       .select('bodyPart lightImage darkImage')
@@ -350,28 +365,30 @@ class ProductService {
       }
       return acc;
     }, {});
-    this._vtoCache = { value, at: now };
+    cache.vtoCache = { value, at: now };
     return value;
   }
 
   async _getCachedCertificateImage() {
+    const cache = this._getTenantCache();
     const now = Date.now();
-    if (this._certCache && now - this._certCache.at < 60_000) {
-      return this._certCache.value;
+    if (cache.certCache && now - cache.certCache.at < 60_000) {
+      return cache.certCache.value;
     }
     const setting = await Setting.findOne().select('certificateImage').lean();
     const value = setting?.certificateImage || null;
-    this._certCache = { value, at: now };
+    cache.certCache = { value, at: now };
     return value;
   }
 
   async refreshCalculatedPrices({ force = false, background = false } = {}) {
+    const cache = this._getTenantCache();
     const now = Date.now();
-    if (!force && this._lastPricingRefreshAt && now - this._lastPricingRefreshAt < 5 * 60 * 1000) {
+    if (!force && cache.lastPricingRefreshAt && now - cache.lastPricingRefreshAt < 5 * 60 * 1000) {
       return;
     }
-    if (this.pricingRefresh) {
-      return background ? undefined : this.pricingRefresh;
+    if (cache.pricingRefresh) {
+      return background ? undefined : cache.pricingRefresh;
     }
 
     const runRefresh = (async () => {
@@ -403,12 +420,12 @@ class ProductService {
       if (writes.length) {
         await Product.bulkWrite(writes);
       }
-      this._lastPricingRefreshAt = Date.now();
+      cache.lastPricingRefreshAt = Date.now();
     })();
 
-    this.pricingRefresh = runRefresh;
+    cache.pricingRefresh = runRefresh;
     const cleanup = runRefresh.finally(() => {
-      this.pricingRefresh = null;
+      cache.pricingRefresh = null;
     });
 
     if (background) {

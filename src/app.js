@@ -4,12 +4,16 @@ const cors = require('cors');
 const helmet = require('helmet');
 const morgan = require('morgan');
 require('./config/db');
-const { NODE_ENV, URL } = require('./config/constants');
+const { NODE_ENV, URL, TRUST_PROXY } = require('./config/constants');
 const routes = require('./routes');
 const { errorHandler } = require('./middleware/error.middleware');
 const { requestContextMiddleware } = require('./utils/context');
+const { isRegisteredOrigin } = require('./middleware/tenant.middleware');
 
 const app = express();
+
+// Configure trusted reverse proxy handling before hostname resolution
+app.set('trust proxy', TRUST_PROXY === 'true' ? true : TRUST_PROXY === 'false' ? false : TRUST_PROXY);
 
 app.use(requestContextMiddleware);
 
@@ -28,9 +32,16 @@ const allowedOrigins = [
 ].filter(Boolean);
 
 app.use(cors({
-  origin: (origin, callback) => {
+  origin: async (origin, callback) => {
     if (!origin || allowedOrigins.includes(origin) || NODE_ENV === 'development') {
       return callback(null, true);
+    }
+    try {
+      if (await isRegisteredOrigin(origin)) {
+        return callback(null, true);
+      }
+    } catch {
+      // Fall through to CORS rejection
     }
     return callback(new Error(`CORS blocked: Origin ${origin} is not allowed`));
   },

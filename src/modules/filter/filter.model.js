@@ -56,6 +56,12 @@ const categoryConfigSchema = new mongoose.Schema(
 
 const filterSchema = new mongoose.Schema(
   {
+    ownerId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Owner',
+      default: null,
+      index: true,
+    },
     filterId: {
       type: String,
       required: true,

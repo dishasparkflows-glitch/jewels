@@ -11,8 +11,13 @@ class OwnerController {
 
   // ------------------------------- get owner module access config ----------------------------
   getAccess = catchAsync(async (req, res) => {
-    const ownerId = req.query.ownerId || req.headers['x-owner-id'] || req.user?.ownerId || null;
-    const { name, databaseUrl } = req.query;
+    // Domain-resolved tenant always takes strict precedence; never allow frontend header spoofing on tenant domains
+    const ownerId = req.owner?._id
+      ? String(req.owner._id)
+      : (req.user?.role === 'super_admin'
+          ? (req.query.ownerId || req.headers['x-owner-id'] || null)
+          : (req.user?.ownerId || null));
+    const { name, databaseUrl } = req.owner ? {} : req.query;
     const access = await ownerService.getAccessConfig({ ownerId, name, databaseUrl });
     ApiResponse.success(res, access, 'Owner access configuration retrieved');
   });

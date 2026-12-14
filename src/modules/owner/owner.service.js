@@ -1,4 +1,5 @@
 const Owner = require('./owner.model');
+const mongoose = require('mongoose');
 const {
   SYSTEM_MODULES,
   VALID_MODULE_IDS,
@@ -11,6 +12,8 @@ const { escapeRegex } = require('../../utils/string');
 const ApiError = require('../../utils/ApiError');
 const { getPagination, getPaginationMeta } = require('../../utils/pagination');
 const { encryptDatabaseUrl, decryptDatabaseUrl } = require('../../utils/encryption');
+const { invalidateOwnerLookupCache } = require('../../middleware/tenant.middleware');
+const tenantDbManager = require('../../db/tenantDbManager');
 
 class OwnerService {
   withDecryptedDatabaseUrl(owner) {
@@ -115,7 +118,10 @@ class OwnerService {
     const selectedFrontend = frontendDoc?._id || null;
     const status = data.status === 'inactive' ? 'inactive' : 'active';
 
+    const newOwnerId = new mongoose.Types.ObjectId();
+
     const syncResult = await moduleService.syncOwnerDatabaseModules({
+      _id: newOwnerId,
       name,
       databaseUrl,
       allowedModules,
@@ -131,6 +137,7 @@ class OwnerService {
     }
 
     const created = await Owner.create({
+      _id: newOwnerId,
       name,
       databaseUrl: encryptDatabaseUrl(databaseUrl),
       websiteUrl,
@@ -142,6 +149,7 @@ class OwnerService {
     const populated = await Owner.findById(created._id)
       .populate('selectedFrontend', 'key name tagline previewAccent previewBg status')
       .lean();
+    invalidateOwnerLookupCache();
     const result = this.withEncryptedDatabaseUrl(populated || created);
     result.moduleSync = syncResult;
     return result;
@@ -340,6 +348,9 @@ class OwnerService {
       throw new ApiError(404, 'Owner not found');
     }
 
+    invalidateOwnerLookupCache();
+    await tenantDbManager.closeTenantConnection(id);
+
     const result = this.withEncryptedDatabaseUrl(item);
     result.moduleSync = syncResult;
     return result;
@@ -385,6 +396,8 @@ class OwnerService {
     }
 
     await moduleService.syncOwnerDatabaseModules(this.withDecryptedDatabaseUrl(item));
+    invalidateOwnerLookupCache();
+    await tenantDbManager.closeTenantConnection(id);
 
     return { message: 'Owner deleted successfully', id };
   }
@@ -410,6 +423,8 @@ class OwnerService {
         })
       )
     );
+    invalidateOwnerLookupCache();
+    await Promise.all(targets.map((owner) => tenantDbManager.closeTenantConnection(owner._id)));
 
     return {
       message: `${result.modifiedCount} owner(s) deleted successfully`,

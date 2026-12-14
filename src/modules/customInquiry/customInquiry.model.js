@@ -2,6 +2,12 @@ const mongoose = require('mongoose');
 
 const customInquirySchema = new mongoose.Schema(
   {
+    ownerId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Owner',
+      default: null,
+      index: true,
+    },
     // 1. Customer Details
     customer: {
       name: {

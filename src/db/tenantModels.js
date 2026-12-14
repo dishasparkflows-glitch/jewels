@@ -1,13 +1,13 @@
 const mongoose = require('mongoose');
 const { getRequestContext } = require('../utils/context');
 const { applyMetaPluginIfNeeded } = require('../utils/metaPlugin');
-const { applyOwnerFieldPlugin } = require('./ownerPlugin');
+const { applyTenantFieldPlugin } = require('./tenantPlugin');
 
 /**
  * Models that MUST always stay pinned to the Master DB (`mongoose.connection`),
  * regardless of whether a tenant context is active.
  */
-const MASTER_ONLY_MODELS = new Set(['Owner', 'Frontend']);
+const MASTER_ONLY_MODELS = new Set(['Tenant', 'Frontend']);
 
 const registeredSchemas = new Map();
 const tenantModelProxies = new Map();
@@ -111,7 +111,7 @@ function installMongooseTenantHook() {
 
     applyMetaPluginIfNeeded(name, schema, collection);
     if (!MASTER_ONLY_MODELS.has(name)) {
-      applyOwnerFieldPlugin(schema);
+      applyTenantFieldPlugin(schema);
     }
     const masterModel = originalModel(name, schema, collection, options);
 

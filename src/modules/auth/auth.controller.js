@@ -53,7 +53,7 @@ const changePassword = catchAsync(async (req, res) => {
 // ------------------------------- get current auth user ----------------------------
 const getMe = catchAsync(async (req, res) => {
   const userObj = req.user?.toObject ? req.user.toObject() : { ...req.user };
-  await authService.attachOwnerAccess(userObj);
+  await authService.attachTenantAccess(userObj);
   return ApiResponse.success(res, userObj, 'User fetched successfully');
 });
 

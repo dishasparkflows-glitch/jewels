@@ -2,9 +2,9 @@ const mongoose = require('mongoose');
 
 const goldPriceSchema = new mongoose.Schema(
   {
-    ownerId: {
+    tenantId: {
       type: mongoose.Schema.Types.ObjectId,
-      ref: 'Owner',
+      ref: 'Tenant',
       default: null,
       index: true,
     },

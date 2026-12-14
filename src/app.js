@@ -51,7 +51,7 @@ app.use(cors({
     'Content-Type',
     'Authorization',
     'X-Requested-With',
-    'x-owner-id',
+    'x-tenant-id',
     'x-session-id',
     'x-file-name',
     'x-api-key',

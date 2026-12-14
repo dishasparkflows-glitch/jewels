@@ -1,33 +1,35 @@
-const Owner = require('./owner.model');
+const Tenant = require('./tenant.model');
 const mongoose = require('mongoose');
+const env = require('../../config/env');
 const {
   SYSTEM_MODULES,
   VALID_MODULE_IDS,
   attachModuleConnections,
-} = require('./owner.modules');
+} = require('./tenant.modules');
 const moduleService = require('../module/module.service');
 const frontendService = require('../frontend/frontend.service');
-const { syncOwnerReferenceData, getOwnerSeedPreview } = require('./owner.sync');
+const { syncTenantReferenceData, getTenantSeedPreview } = require('./tenant.sync');
 const { escapeRegex } = require('../../utils/string');
 const ApiError = require('../../utils/ApiError');
 const { getPagination, getPaginationMeta } = require('../../utils/pagination');
 const { encryptDatabaseUrl, decryptDatabaseUrl } = require('../../utils/encryption');
-const { invalidateOwnerLookupCache } = require('../../middleware/tenant.middleware');
+const { invalidateTenantLookupCache } = require('../../middleware/tenant.middleware');
 const tenantDbManager = require('../../db/tenantDbManager');
+const redisClient = require('../../utils/redisClient');
 
-class OwnerService {
-  withDecryptedDatabaseUrl(owner) {
-    if (!owner) return owner;
-    const obj = typeof owner.toObject === 'function' ? owner.toObject() : { ...owner };
+class TenantService {
+  withDecryptedDatabaseUrl(tenant) {
+    if (!tenant) return tenant;
+    const obj = typeof tenant.toObject === 'function' ? tenant.toObject() : { ...tenant };
     if (obj.databaseUrl !== undefined) {
       obj.databaseUrl = decryptDatabaseUrl(obj.databaseUrl);
     }
     return obj;
   }
 
-  withEncryptedDatabaseUrl(owner) {
-    if (!owner) return owner;
-    const obj = typeof owner.toObject === 'function' ? owner.toObject() : { ...owner };
+  withEncryptedDatabaseUrl(tenant) {
+    if (!tenant) return tenant;
+    const obj = typeof tenant.toObject === 'function' ? tenant.toObject() : { ...tenant };
     if (obj.databaseUrl !== undefined) {
       const decrypted = decryptDatabaseUrl(obj.databaseUrl);
       const withoutQuery = String(decrypted || '').split('?')[0].replace(/\/+$/, '');
@@ -40,6 +42,7 @@ class OwnerService {
     }
     return obj;
   }
+
   normalizeModules(modulesInput) {
     if (!Array.isArray(modulesInput)) return [];
     const unique = new Set();
@@ -96,21 +99,88 @@ class OwnerService {
     };
   }
 
-  // ------------------------------- create owner ----------------------------
+  /**
+   * Builds a full MongoDB connection URL on the configured cluster (TENANT_CLUSTER_URI or MONGODB_URI)
+   * for a given tenant database name.
+   */
+  buildClusterDatabaseUrl(rawDbName) {
+    const dbName = String(rawDbName || '').trim();
+    if (!dbName) {
+      throw new ApiError(400, 'Database name (db_name) is required');
+    }
+    if (!/^[a-zA-Z0-9_-]{1,63}$/.test(dbName)) {
+      throw new ApiError(
+        400,
+        'Database name may only contain letters, numbers, underscores (_), and hyphens (-), up to 63 characters'
+      );
+    }
+
+    const reservedNames = new Set(['admin', 'local', 'config']);
+    if (reservedNames.has(dbName.toLowerCase())) {
+      throw new ApiError(400, `Database name "${dbName}" is reserved by MongoDB`);
+    }
+
+    const masterDbName = mongoose.connection?.readyState === 1 ? mongoose.connection.name : '';
+    if (masterDbName && dbName.toLowerCase() === String(masterDbName).toLowerCase()) {
+      throw new ApiError(400, `Database name "${dbName}" cannot match the Master database`);
+    }
+
+    const baseClusterUri = String(env.TENANT_CLUSTER_URI || env.MONGODB_URI || '').trim();
+    const match = baseClusterUri.match(
+      /^(mongodb(?:\+srv)?:\/\/[^/?#]+)(?:\/([^?#]*))?(\?[^#]*)?$/i
+    );
+    if (!match) {
+      throw new ApiError(500, 'Cluster MONGODB_URI is missing or invalid in server environment');
+    }
+
+    return `${match[1]}/${dbName}${match[3] || ''}`;
+  }
+
+  /**
+   * Resolves the effective tenant database URL from either an explicit full MongoDB URL
+   * or a cluster database name (`db_name` / `dbName` / `databaseName`).
+   */
+  resolveTenantDatabaseUrl(data = {}) {
+    const rawUrlInput = decryptDatabaseUrl(data.databaseUrl);
+    if (rawUrlInput && /^mongodb(?:\+srv)?:\/\//i.test(rawUrlInput)) {
+      return rawUrlInput;
+    }
+
+    const dbNameInput = String(
+      data.db_name || data.dbName || data.databaseName || rawUrlInput || ''
+    ).trim();
+
+    return this.buildClusterDatabaseUrl(dbNameInput);
+  }
+
+  // ------------------------------- create tenant ----------------------------
   async create(data = {}) {
     const name = String(data.name || '').trim();
-    const databaseUrl = decryptDatabaseUrl(data.databaseUrl);
     const websiteUrl = String(data.websiteUrl || '').trim();
 
-    if (!name) throw new ApiError(400, 'Owner / client name is required');
-    if (!databaseUrl) throw new ApiError(400, 'Database URL is required');
+    if (!name) throw new ApiError(400, 'Tenant / client name is required');
 
-    const existing = await Owner.findOne({
+    const databaseUrl = this.resolveTenantDatabaseUrl(data);
+
+    const existing = await Tenant.findOne({
       name: new RegExp(`^${escapeRegex(name)}$`, 'i'),
       'meta.deletedAt': null,
     });
     if (existing) {
-      throw new ApiError(409, `Owner "${name}" already exists`);
+      throw new ApiError(409, `Tenant "${name}" already exists`);
+    }
+
+    const existingTenants = await Tenant.find({ 'meta.deletedAt': null })
+      .select('name databaseUrl')
+      .lean();
+    const duplicateDbTenant = existingTenants.find(
+      (t) => decryptDatabaseUrl(t.databaseUrl) === databaseUrl
+    );
+    if (duplicateDbTenant) {
+      throw new ApiError(
+        409,
+        `Database is already assigned to tenant "${duplicateDbTenant.name}"`
+      );
     }
 
     const allowedModules = this.normalizeModules(data.allowedModules);
@@ -118,10 +188,10 @@ class OwnerService {
     const selectedFrontend = frontendDoc?._id || null;
     const status = data.status === 'inactive' ? 'inactive' : 'active';
 
-    const newOwnerId = new mongoose.Types.ObjectId();
+    const newTenantId = new mongoose.Types.ObjectId();
 
-    const syncResult = await moduleService.syncOwnerDatabaseModules({
-      _id: newOwnerId,
+    const syncResult = await moduleService.syncTenantDatabaseModules({
+      _id: newTenantId,
       name,
       databaseUrl,
       allowedModules,
@@ -136,8 +206,8 @@ class OwnerService {
       );
     }
 
-    const created = await Owner.create({
-      _id: newOwnerId,
+    const created = await Tenant.create({
+      _id: newTenantId,
       name,
       databaseUrl: encryptDatabaseUrl(databaseUrl),
       websiteUrl,
@@ -146,27 +216,27 @@ class OwnerService {
       status,
     });
 
-    const populated = await Owner.findById(created._id)
+    const populated = await Tenant.findById(created._id)
       .populate('selectedFrontend', 'key name tagline previewAccent previewBg status')
       .lean();
-    invalidateOwnerLookupCache();
+    invalidateTenantLookupCache();
     const result = this.withEncryptedDatabaseUrl(populated || created);
     result.moduleSync = syncResult;
     return result;
   }
 
-  // ------------------------------- get one owner ----------------------------
+  // ------------------------------- get one tenant ----------------------------
   async getOne(id) {
-    const item = await Owner.findOne({ _id: id, 'meta.deletedAt': null })
+    const item = await Tenant.findOne({ _id: id, 'meta.deletedAt': null })
       .populate('selectedFrontend', 'key name tagline previewAccent previewBg status')
       .lean();
     if (!item) {
-      throw new ApiError(404, 'Owner not found');
+      throw new ApiError(404, 'Tenant not found');
     }
     return this.withEncryptedDatabaseUrl(item);
   }
 
-  // ------------------------------- get all owners ----------------------------
+  // ------------------------------- get all tenants ----------------------------
   async getAll(queryParams = {}) {
     const { page, limit, skip } = getPagination(queryParams);
     const filter = { 'meta.deletedAt': null };
@@ -178,7 +248,7 @@ class OwnerService {
     const search = String(queryParams.search || '').trim();
     if (search) {
       const rx = new RegExp(escapeRegex(search), 'i');
-      const allItems = await Owner.find(filter)
+      const allItems = await Tenant.find(filter)
         .populate('selectedFrontend', 'key name tagline previewAccent previewBg status')
         .sort({ 'meta.createdAt': -1 })
         .lean();
@@ -201,13 +271,13 @@ class OwnerService {
     }
 
     const [items, total] = await Promise.all([
-      Owner.find(filter)
+      Tenant.find(filter)
         .populate('selectedFrontend', 'key name tagline previewAccent previewBg status')
         .sort({ 'meta.createdAt': -1 })
         .skip(skip)
         .limit(limit)
         .lean(),
-      Owner.countDocuments(filter),
+      Tenant.countDocuments(filter),
     ]);
 
     return {
@@ -216,24 +286,24 @@ class OwnerService {
     };
   }
 
-  // ------------------------------- get owners lookup ----------------------------
+  // ------------------------------- get tenants lookup ----------------------------
   async getLookup() {
-    return await Owner.find({ 'meta.deletedAt': null, status: 'active' })
+    return await Tenant.find({ 'meta.deletedAt': null, status: 'active' })
       .sort({ name: 1 })
       .select('_id name websiteUrl allowedModules status')
       .lean();
   }
 
-  // ------------------------------- get access config for client/owner ----------------------------
-  async getAccessConfig({ ownerId, name, databaseUrl } = {}) {
-    let owner = null;
+  // ------------------------------- get access config for tenant ----------------------------
+  async getAccessConfig({ tenantId, name, databaseUrl } = {}) {
+    let tenant = null;
 
-    if (ownerId) {
-      owner = await Owner.findOne({ _id: ownerId, 'meta.deletedAt': null })
+    if (tenantId) {
+      tenant = await Tenant.findOne({ _id: tenantId, 'meta.deletedAt': null })
         .select('_id name websiteUrl allowedModules status')
         .lean();
     } else if (name) {
-      owner = await Owner.findOne({
+      tenant = await Tenant.findOne({
         name: new RegExp(`^${escapeRegex(String(name).trim())}$`, 'i'),
         'meta.deletedAt': null,
       })
@@ -241,28 +311,28 @@ class OwnerService {
         .lean();
     } else if (databaseUrl) {
       const targetDbUrl = decryptDatabaseUrl(databaseUrl);
-      const candidates = await Owner.find({ 'meta.deletedAt': null })
+      const candidates = await Tenant.find({ 'meta.deletedAt': null })
         .select('_id name websiteUrl allowedModules status databaseUrl')
         .lean();
-      owner = candidates.find((o) => decryptDatabaseUrl(o.databaseUrl) === targetDbUrl) || null;
+      tenant = candidates.find((t) => decryptDatabaseUrl(t.databaseUrl) === targetDbUrl) || null;
     } else {
-      return { restricted: false, allowedModules: null, owner: null };
+      return { restricted: false, allowedModules: null, tenant: null };
     }
 
-    if (!owner) {
-      return { restricted: false, allowedModules: null, owner: null };
+    if (!tenant) {
+      return { restricted: false, allowedModules: null, tenant: null };
     }
 
-    if (owner.status !== 'active') {
+    if (tenant.status !== 'active') {
       return {
         restricted: true,
         inactive: true,
         allowedModules: [],
-        owner: {
-          _id: owner._id,
-          name: owner.name,
-          websiteUrl: owner.websiteUrl,
-          status: owner.status,
+        tenant: {
+          _id: tenant._id,
+          name: tenant.name,
+          websiteUrl: tenant.websiteUrl,
+          status: tenant.status,
         },
       };
     }
@@ -270,35 +340,35 @@ class OwnerService {
     return {
       restricted: true,
       inactive: false,
-      allowedModules: Array.isArray(owner.allowedModules) ? owner.allowedModules : [],
-      owner: {
-        _id: owner._id,
-        name: owner.name,
-        websiteUrl: owner.websiteUrl,
-        status: owner.status,
+      allowedModules: Array.isArray(tenant.allowedModules) ? tenant.allowedModules : [],
+      tenant: {
+        _id: tenant._id,
+        name: tenant.name,
+        websiteUrl: tenant.websiteUrl,
+        status: tenant.status,
       },
     };
   }
 
-  // ------------------------------- update owner ----------------------------
+  // ------------------------------- update tenant ----------------------------
   async update(id, data = {}) {
-    const current = await Owner.findOne({ _id: id, 'meta.deletedAt': null }).lean();
+    const current = await Tenant.findOne({ _id: id, 'meta.deletedAt': null }).lean();
     if (!current) {
-      throw new ApiError(404, 'Owner not found');
+      throw new ApiError(404, 'Tenant not found');
     }
 
     const updatePayload = {};
 
     if (data.name !== undefined) {
       const name = String(data.name || '').trim();
-      if (!name) throw new ApiError(400, 'Owner / client name cannot be empty');
-      const existing = await Owner.findOne({
+      if (!name) throw new ApiError(400, 'Tenant / client name cannot be empty');
+      const existing = await Tenant.findOne({
         name: new RegExp(`^${escapeRegex(name)}$`, 'i'),
         _id: { $ne: id },
         'meta.deletedAt': null,
       });
       if (existing) {
-        throw new ApiError(409, `Owner "${name}" already exists`);
+        throw new ApiError(409, `Tenant "${name}" already exists`);
       }
       updatePayload.name = name;
     }
@@ -324,13 +394,13 @@ class OwnerService {
       updatePayload.status = data.status === 'inactive' ? 'inactive' : 'active';
     }
 
-    const mergedOwner = {
+    const mergedTenant = {
       ...current,
       ...updatePayload,
       ...(selectedFrontendKey ? { selectedFrontendKey } : {}),
       databaseUrl: effectiveDatabaseUrl,
     };
-    const syncResult = await moduleService.syncOwnerDatabaseModules(mergedOwner);
+    const syncResult = await moduleService.syncTenantDatabaseModules(mergedTenant);
     if (syncResult?.error) {
       throw new ApiError(
         400,
@@ -338,41 +408,42 @@ class OwnerService {
       );
     }
 
-    const item = await Owner.findOneAndUpdate(
+    const item = await Tenant.findOneAndUpdate(
       { _id: id, 'meta.deletedAt': null },
       { $set: updatePayload },
       { returnDocument: 'after', runValidators: true }
     ).populate('selectedFrontend', 'key name tagline previewAccent previewBg status');
 
     if (!item) {
-      throw new ApiError(404, 'Owner not found');
+      throw new ApiError(404, 'Tenant not found');
     }
 
-    invalidateOwnerLookupCache();
+    invalidateTenantLookupCache();
     await tenantDbManager.closeTenantConnection(id);
+    await redisClient.deleteTenantCache(id, item.name);
 
     const result = this.withEncryptedDatabaseUrl(item);
     result.moduleSync = syncResult;
     return result;
   }
 
-  // ------------------------------- get seed preview for owner ----------------------------
+  // ------------------------------- get seed preview for tenant ----------------------------
   async getSeedPreview(id) {
-    const owner = await Owner.findOne({ _id: id, 'meta.deletedAt': null }).lean();
-    if (!owner) {
-      throw new ApiError(404, 'Owner not found');
+    const tenant = await Tenant.findOne({ _id: id, 'meta.deletedAt': null }).lean();
+    if (!tenant) {
+      throw new ApiError(404, 'Tenant not found');
     }
-    return await getOwnerSeedPreview(this.withDecryptedDatabaseUrl(owner));
+    return await getTenantSeedPreview(this.withDecryptedDatabaseUrl(tenant));
   }
 
-  // ------------------------------- seed categories & master tables for owner ----------------------------
+  // ------------------------------- seed categories & master tables for tenant ----------------------------
   async seedReferenceData(id, collections = null) {
-    const owner = await Owner.findOne({ _id: id, 'meta.deletedAt': null }).lean();
-    if (!owner) {
-      throw new ApiError(404, 'Owner not found');
+    const tenant = await Tenant.findOne({ _id: id, 'meta.deletedAt': null }).lean();
+    if (!tenant) {
+      throw new ApiError(404, 'Tenant not found');
     }
 
-    const referenceDataSync = await syncOwnerReferenceData(this.withDecryptedDatabaseUrl(owner), collections);
+    const referenceDataSync = await syncTenantReferenceData(this.withDecryptedDatabaseUrl(tenant), collections);
     if (referenceDataSync?.error) {
       throw new ApiError(
         400,
@@ -380,58 +451,66 @@ class OwnerService {
       );
     }
 
+    await redisClient.deleteTenantCache(id, tenant.name);
+
     return referenceDataSync;
   }
 
-  // ------------------------------- delete owner ----------------------------
+  // ------------------------------- delete tenant ----------------------------
   async delete(id) {
-    const item = await Owner.findOneAndUpdate(
+    const item = await Tenant.findOneAndUpdate(
       { _id: id, 'meta.deletedAt': null },
       { $set: { status: 'inactive', 'meta.deletedAt': new Date() } },
       { returnDocument: 'after' }
     );
 
     if (!item) {
-      throw new ApiError(404, 'Owner not found');
+      throw new ApiError(404, 'Tenant not found');
     }
 
-    await moduleService.syncOwnerDatabaseModules(this.withDecryptedDatabaseUrl(item));
-    invalidateOwnerLookupCache();
+    await moduleService.syncTenantDatabaseModules(this.withDecryptedDatabaseUrl(item));
+    invalidateTenantLookupCache();
     await tenantDbManager.closeTenantConnection(id);
+    await redisClient.deleteTenantCache(id, item.name);
 
-    return { message: 'Owner deleted successfully', id };
+    return { message: 'Tenant deleted successfully', id };
   }
 
-  // ------------------------------- bulk delete owners ----------------------------
+  // ------------------------------- bulk delete tenants ----------------------------
   async bulkDelete(ids) {
     if (!Array.isArray(ids) || ids.length === 0) {
-      throw new ApiError(400, 'Please provide an array of owner IDs to delete');
+      throw new ApiError(400, 'Please provide an array of tenant IDs to delete');
     }
 
-    const targets = await Owner.find({ _id: { $in: ids }, 'meta.deletedAt': null }).lean();
+    const targets = await Tenant.find({ _id: { $in: ids }, 'meta.deletedAt': null }).lean();
 
-    const result = await Owner.updateMany(
+    const result = await Tenant.updateMany(
       { _id: { $in: ids }, 'meta.deletedAt': null },
       { $set: { status: 'inactive', 'meta.deletedAt': new Date() } }
     );
 
     await Promise.all(
-      targets.map((owner) =>
-        moduleService.syncOwnerDatabaseModules({
-          ...this.withDecryptedDatabaseUrl(owner),
+      targets.map((tenant) =>
+        moduleService.syncTenantDatabaseModules({
+          ...this.withDecryptedDatabaseUrl(tenant),
           status: 'inactive',
         })
       )
     );
-    invalidateOwnerLookupCache();
-    await Promise.all(targets.map((owner) => tenantDbManager.closeTenantConnection(owner._id)));
+    invalidateTenantLookupCache();
+    await Promise.all(
+      targets.map(async (tenant) => {
+        await tenantDbManager.closeTenantConnection(tenant._id);
+        await redisClient.deleteTenantCache(tenant._id, tenant.name);
+      })
+    );
 
     return {
-      message: `${result.modifiedCount} owner(s) deleted successfully`,
+      message: `${result.modifiedCount} tenant(s) deleted successfully`,
       deletedCount: result.modifiedCount,
       ids,
     };
   }
 }
 
-module.exports = new OwnerService();
+module.exports = new TenantService();

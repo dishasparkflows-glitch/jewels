@@ -1,12 +1,12 @@
 /**
  * Master Registry of All System Modules
  * Single source of truth used by:
- * 1. Admin Owners UI (to load and assign accessible modules per client/website)
+ * 1. Admin Tenants UI (to load and assign accessible modules per client/website)
  * 2. Backend Module Access Middleware (to enforce API route permissions)
  * 3. Admin Navigation & Route Guards
  */
 const SYSTEM_MODULES = [
-  // ─── General ─────────────────────────────────────────
+  // â”€â”€â”€ General â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   {
     id: 'dashboard',
     title: 'Dashboard',
@@ -15,7 +15,7 @@ const SYSTEM_MODULES = [
     apiPrefixes: ['/dashboard'],
   },
 
-  // ─── Catalog ─────────────────────────────────────────
+  // â”€â”€â”€ Catalog â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   {
     id: 'jewelry-products',
     title: 'Jewellery Products',
@@ -66,7 +66,7 @@ const SYSTEM_MODULES = [
     apiPrefixes: ['/menu-items', '/menu-sections'],
   },
 
-  // ─── Pricing Hub ─────────────────────────────────────
+  // â”€â”€â”€ Pricing Hub â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   {
     id: 'metal-rates',
     title: 'Metal Rates',
@@ -89,7 +89,7 @@ const SYSTEM_MODULES = [
     apiPrefixes: ['/currencies'],
   },
 
-  // ─── Product Config ──────────────────────────────────
+  // â”€â”€â”€ Product Config â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   {
     id: 'metal-purity',
     title: 'Metal Purity',
@@ -119,7 +119,7 @@ const SYSTEM_MODULES = [
     apiPrefixes: ['/vto-masters'],
   },
 
-  // ─── Diamond Config ──────────────────────────────────
+  // â”€â”€â”€ Diamond Config â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   {
     id: 'diamond-types',
     title: 'Diamond Types',
@@ -156,7 +156,7 @@ const SYSTEM_MODULES = [
     apiPrefixes: ['/diamond-sizes'],
   },
 
-  // ─── Gemstone Config ─────────────────────────────────
+  // â”€â”€â”€ Gemstone Config â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   {
     id: 'gemstone-types',
     title: 'Gemstone Types',
@@ -172,7 +172,7 @@ const SYSTEM_MODULES = [
     apiPrefixes: ['/gemstone-shapes'],
   },
 
-  // ─── Sales & Orders ──────────────────────────────────
+  // â”€â”€â”€ Sales & Orders â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   {
     id: 'all-orders',
     title: 'Orders',
@@ -202,7 +202,7 @@ const SYSTEM_MODULES = [
     apiPrefixes: ['/cod-sequences'],
   },
 
-  // ─── Customer Hub ────────────────────────────────────
+  // â”€â”€â”€ Customer Hub â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   {
     id: 'customers',
     title: 'Customers',
@@ -225,7 +225,7 @@ const SYSTEM_MODULES = [
     apiPrefixes: ['/reviews'],
   },
 
-  // ─── Marketing & Storefront ──────────────────────────
+  // â”€â”€â”€ Marketing & Storefront â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   {
     id: 'home-sections',
     title: 'Home Sections',
@@ -346,7 +346,7 @@ const SYSTEM_MODULES = [
     apiPrefixes: ['/content-pages'],
   },
 
-  // ─── Business Ops ────────────────────────────────────
+  // â”€â”€â”€ Business Ops â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   {
     id: 'stores',
     title: 'Stores',
@@ -369,7 +369,7 @@ const SYSTEM_MODULES = [
     apiPrefixes: ['/whatsapp'],
   },
 
-  // ─── Analytics & Administration ──────────────────────
+  // â”€â”€â”€ Analytics & Administration â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   {
     id: 'notifications',
     title: 'Notifications',

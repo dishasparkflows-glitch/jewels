@@ -1,53 +1,53 @@
 const mongoose = require('mongoose');
 const { getRequestContext } = require('../utils/context');
 
-function resolveContextOwnerObjectId() {
-  const raw = getRequestContext('ownerId');
+function resolveContextTenantObjectId() {
+  const raw = getRequestContext('tenantId');
   if (!raw || !mongoose.Types.ObjectId.isValid(String(raw))) {
     return null;
   }
   return new mongoose.Types.ObjectId(String(raw));
 }
 
-function applyOwnerIdToUpdateDoc(update, ownerObjId) {
-  if (!update || !ownerObjId) return;
+function applyTenantIdToUpdateDoc(update, tenantObjId) {
+  if (!update || !tenantObjId) return;
 
   if (Array.isArray(update)) {
-    update.push({ $set: { ownerId: ownerObjId } });
+    update.push({ $set: { tenantId: tenantObjId } });
     return;
   }
 
   if (typeof update === 'object') {
     const hasOperators = Object.keys(update).some((k) => k.startsWith('$'));
     if (hasOperators) {
-      if (update.$setOnInsert && 'ownerId' in update.$setOnInsert) {
-        delete update.$setOnInsert.ownerId;
+      if (update.$setOnInsert && 'tenantId' in update.$setOnInsert) {
+        delete update.$setOnInsert.tenantId;
       }
       if (!update.$set || typeof update.$set !== 'object') {
         update.$set = {};
       }
-      update.$set.ownerId = ownerObjId;
+      update.$set.tenantId = tenantObjId;
     } else {
-      update.ownerId = ownerObjId;
+      update.tenantId = tenantObjId;
     }
   }
 }
 
 /**
- * Adds an indexed `ownerId` field to every tenant schema and automatically stamps
- * the resolved owner's ObjectId on save, insertMany, updates, upserts, and bulkWrite.
+ * Adds an indexed `tenantId` field to every tenant schema and automatically stamps
+ * the resolved tenant's ObjectId on save, insertMany, updates, upserts, and bulkWrite.
  */
-function applyOwnerFieldPlugin(schema) {
-  if (!schema || schema._ownerFieldPluginApplied) {
+function applyTenantFieldPlugin(schema) {
+  if (!schema || schema._tenantFieldPluginApplied) {
     return;
   }
-  schema._ownerFieldPluginApplied = true;
+  schema._tenantFieldPluginApplied = true;
 
-  if (!schema.path('ownerId')) {
+  if (!schema.path('tenantId')) {
     schema.add({
-      ownerId: {
+      tenantId: {
         type: mongoose.Schema.Types.ObjectId,
-        ref: 'Owner',
+        ref: 'Tenant',
         default: null,
         index: true,
       },
@@ -55,42 +55,42 @@ function applyOwnerFieldPlugin(schema) {
   }
 
   schema.pre('save', function (next) {
-    const ownerObjId = resolveContextOwnerObjectId();
-    if (ownerObjId) {
-      this.ownerId = ownerObjId;
+    const tenantObjId = resolveContextTenantObjectId();
+    if (tenantObjId) {
+      this.tenantId = tenantObjId;
     }
     if (typeof next === 'function') next();
   });
 
   schema.pre(['findOneAndUpdate', 'updateOne', 'updateMany'], function (next) {
-    const ownerObjId = resolveContextOwnerObjectId();
-    if (ownerObjId) {
+    const tenantObjId = resolveContextTenantObjectId();
+    if (tenantObjId) {
       const update = this.getUpdate();
       if (Array.isArray(update)) {
-        update.push({ $set: { ownerId: ownerObjId } });
+        update.push({ $set: { tenantId: tenantObjId } });
       } else if (update && typeof update === 'object') {
-        if (update.$setOnInsert && 'ownerId' in update.$setOnInsert) {
-          delete update.$setOnInsert.ownerId;
+        if (update.$setOnInsert && 'tenantId' in update.$setOnInsert) {
+          delete update.$setOnInsert.tenantId;
         }
         if (update.$set && typeof update.$set === 'object') {
-          update.$set.ownerId = ownerObjId;
+          update.$set.tenantId = tenantObjId;
         } else {
-          this.set({ ownerId: ownerObjId });
+          this.set({ tenantId: tenantObjId });
         }
       } else {
-        this.set({ ownerId: ownerObjId });
+        this.set({ tenantId: tenantObjId });
       }
     }
     if (typeof next === 'function') next();
   });
 
   schema.pre('insertMany', function (next, docs) {
-    const ownerObjId = resolveContextOwnerObjectId();
+    const tenantObjId = resolveContextTenantObjectId();
     const list = typeof next === 'function' ? docs : next;
-    if (ownerObjId && Array.isArray(list)) {
+    if (tenantObjId && Array.isArray(list)) {
       for (const doc of list) {
         if (doc && typeof doc === 'object') {
-          doc.ownerId = ownerObjId;
+          doc.tenantId = tenantObjId;
         }
       }
     }
@@ -98,19 +98,19 @@ function applyOwnerFieldPlugin(schema) {
   });
 
   schema.pre('bulkWrite', function (next, ops) {
-    const ownerObjId = resolveContextOwnerObjectId();
+    const tenantObjId = resolveContextTenantObjectId();
     const operations = typeof next === 'function' ? ops : next;
-    if (ownerObjId && Array.isArray(operations)) {
+    if (tenantObjId && Array.isArray(operations)) {
       for (const op of operations) {
         if (!op || typeof op !== 'object') continue;
         if (op.insertOne?.document) {
-          op.insertOne.document.ownerId = ownerObjId;
+          op.insertOne.document.tenantId = tenantObjId;
         } else if (op.updateOne?.update) {
-          applyOwnerIdToUpdateDoc(op.updateOne.update, ownerObjId);
+          applyTenantIdToUpdateDoc(op.updateOne.update, tenantObjId);
         } else if (op.updateMany?.update) {
-          applyOwnerIdToUpdateDoc(op.updateMany.update, ownerObjId);
+          applyTenantIdToUpdateDoc(op.updateMany.update, tenantObjId);
         } else if (op.replaceOne?.replacement) {
-          op.replaceOne.replacement.ownerId = ownerObjId;
+          op.replaceOne.replacement.tenantId = tenantObjId;
         }
       }
     }
@@ -119,6 +119,6 @@ function applyOwnerFieldPlugin(schema) {
 }
 
 module.exports = {
-  applyOwnerFieldPlugin,
-  resolveContextOwnerObjectId,
+  applyTenantFieldPlugin,
+  resolveContextTenantObjectId,
 };

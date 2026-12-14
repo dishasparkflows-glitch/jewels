@@ -200,11 +200,48 @@ class RedisClient {
     }
   }
 
+  _getTenantGroupPrefix() {
+    const tenantId = getRequestContext('tenantId');
+    if (!tenantId) {
+      return 'tenant:master';
+    }
+    const tenantSlug = getRequestContext('tenantSlug');
+    return tenantSlug ? `tenant:${tenantSlug}_${tenantId}` : `tenant:${tenantId}`;
+  }
+
   _scopeKey(key) {
     const rawKey = String(key || '');
-    if (!rawKey || rawKey.startsWith('tenant:')) return rawKey;
-    const ownerId = getRequestContext('ownerId');
-    return ownerId ? `tenant:${ownerId}:${rawKey}` : rawKey;
+    if (!rawKey || rawKey.startsWith('tenant:')) {
+      return rawKey;
+    }
+    return `${this._getTenantGroupPrefix()}:${rawKey}`;
+  }
+
+  /**
+   * Deletes all Redis keys belonging to a specific tenant group (`tenant:<slug>_<tenantId>:*`).
+   */
+  async deleteTenantCache(tenantId, tenantName = '') {
+    const id = String(tenantId || '').trim();
+    if (!id) return 0;
+
+    const slug = String(tenantName || '')
+      .toLowerCase()
+      .trim()
+      .replace(/[^a-z0-9_-]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 40);
+
+    const patterns = new Set([
+      ...(slug ? [`tenant:${slug}_${id}:*`] : []),
+      `tenant:*_${id}:*`,
+      `tenant:${id}:*`,
+    ]);
+
+    let total = 0;
+    for (const pat of patterns) {
+      total += await this.deleteByPattern(pat);
+    }
+    return total;
   }
 
   /**
@@ -464,6 +501,10 @@ const cacheHelper = {
    */
   async deleteByPattern(pattern) {
     return redisClient.deleteByPattern(pattern);
+  },
+
+  async deleteTenantCache(tenantId, tenantName = '') {
+    return redisClient.deleteTenantCache(tenantId, tenantName);
   },
 };
 

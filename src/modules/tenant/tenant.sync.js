@@ -21,6 +21,8 @@ const CenterDiamondPrice = require('../centerDiamondPrice/centerDiamondPrice.mod
 const SideDiamondPrice = require('../sideDiamondPrice/sideDiamondPrice.model');
 const Currency = require('../currency/currency.model');
 const CodSequence = require('../codSequence/codSequence.model');
+const { TopAnnouncement } = require('../topAnnouncement/topAnnouncement.model');
+const SeasonalEffect = require('../seasonalEffect/seasonalEffect.model');
 
 const REFERENCE_MODELS = [
   Category,
@@ -43,6 +45,8 @@ const REFERENCE_MODELS = [
   SideDiamondPrice,
   Currency,
   CodSequence,
+  TopAnnouncement,
+  SeasonalEffect,
 ];
 
 const IMAGE_FIELD_NAMES = new Set([
@@ -72,7 +76,7 @@ const IMAGE_FIELD_NAMES = new Set([
 
 /**
  * Recursively strips image/media fields from a plain document before syncing
- * to an owner's database.
+ * to a tenant's database.
  */
 function stripImageFields(value) {
   if (value === null || value === undefined) return value;
@@ -108,6 +112,7 @@ function summarizeDoc(doc = {}) {
   const primary =
     doc.name ||
     doc.title ||
+    doc.message ||
     doc.label ||
     doc.displayName ||
     doc.code ||
@@ -122,9 +127,11 @@ function summarizeDoc(doc = {}) {
 
   const secondary =
     doc.slug ||
+    doc.key ||
     doc.code ||
     doc.type ||
     doc.group ||
+    doc.effectType ||
     doc.status ||
     '';
 
@@ -138,15 +145,15 @@ function summarizeDoc(doc = {}) {
 
 /**
  * Loads categories & master table counts and preview records from the central DB,
- * along with existing record counts in the owner's target database.
+ * along with existing record counts in the tenant's target database.
  */
-async function getOwnerSeedPreview(owner) {
-  const databaseUrl = decryptDatabaseUrl(owner?.databaseUrl);
-  let ownerConn = null;
+async function getTenantSeedPreview(tenant) {
+  const databaseUrl = decryptDatabaseUrl(tenant?.databaseUrl);
+  let tenantConn = null;
 
   try {
     if (databaseUrl && /^mongodb(\+srv)?:\/\//i.test(databaseUrl)) {
-      ownerConn = await mongoose
+      tenantConn = await mongoose
         .createConnection(databaseUrl, {
           serverSelectionTimeoutMS: 8000,
           connectTimeoutMS: 8000,
@@ -161,8 +168,8 @@ async function getOwnerSeedPreview(owner) {
         const [centralCount, sampleDocs, targetCount] = await Promise.all([
           Model.countDocuments(ACTIVE_FILTER),
           Model.find(ACTIVE_FILTER).limit(100).lean(),
-          ownerConn
-            ? ownerConn.db.collection(colName).countDocuments(ACTIVE_FILTER).catch(() => null)
+          tenantConn
+            ? tenantConn.db.collection(colName).countDocuments(ACTIVE_FILTER).catch(() => null)
             : Promise.resolve(null),
         ]);
 
@@ -183,21 +190,21 @@ async function getOwnerSeedPreview(owner) {
       tables,
       totalCentralRecords,
       totalTargetRecords,
-      ownerConnected: Boolean(ownerConn),
+      tenantConnected: Boolean(tenantConn),
     };
   } finally {
-    if (ownerConn) {
-      await ownerConn.close().catch(() => {});
+    if (tenantConn) {
+      await tenantConn.close().catch(() => {});
     }
   }
 }
 
 /**
  * Syncs categories and all (or selected) master tables from the central database into an
- * owner's target database (`owner.databaseUrl`), excluding all image field values.
+ * tenant's target database (`tenant.databaseUrl`), excluding all image field values.
  */
-async function syncOwnerReferenceData(owner, selectedCollections = null) {
-  const databaseUrl = decryptDatabaseUrl(owner?.databaseUrl);
+async function syncTenantReferenceData(tenant, selectedCollections = null) {
+  const databaseUrl = decryptDatabaseUrl(tenant?.databaseUrl);
   if (!databaseUrl) return { synced: false, error: 'Missing databaseUrl' };
   if (!/^mongodb(\+srv)?:\/\//i.test(databaseUrl)) {
     return {
@@ -219,9 +226,9 @@ async function syncOwnerReferenceData(owner, selectedCollections = null) {
     return { synced: false, error: 'No valid master tables selected to seed' };
   }
 
-  let ownerConn = null;
+  let tenantConn = null;
   try {
-    ownerConn = await mongoose
+    tenantConn = await mongoose
       .createConnection(databaseUrl, {
         serverSelectionTimeoutMS: 10000,
         connectTimeoutMS: 10000,
@@ -231,8 +238,8 @@ async function syncOwnerReferenceData(owner, selectedCollections = null) {
     // Never overwrite the central database itself
     if (
       mongoose.connection.readyState === 1 &&
-      ownerConn.host === mongoose.connection.host &&
-      ownerConn.name === mongoose.connection.name
+      tenantConn.host === mongoose.connection.host &&
+      tenantConn.name === mongoose.connection.name
     ) {
       return { synced: false, reason: 'Target database matches central database' };
     }
@@ -248,7 +255,7 @@ async function syncOwnerReferenceData(owner, selectedCollections = null) {
           return;
         }
 
-        const targetCol = ownerConn.db.collection(colName);
+        const targetCol = tenantConn.db.collection(colName);
         const indexes = await targetCol.indexes().catch(() => []);
         const uniqueKeyGroups = indexes
           .filter((idx) => idx?.unique && idx?.key && !idx.key._id)
@@ -295,9 +302,9 @@ async function syncOwnerReferenceData(owner, selectedCollections = null) {
             }
           }
 
-          const ownerObjId =
-            owner?._id && mongoose.Types.ObjectId.isValid(String(owner._id))
-              ? new mongoose.Types.ObjectId(String(owner._id))
+          const tenantObjId =
+            tenant?._id && mongoose.Types.ObjectId.isValid(String(tenant._id))
+              ? new mongoose.Types.ObjectId(String(tenant._id))
               : null;
 
           return {
@@ -306,7 +313,7 @@ async function syncOwnerReferenceData(owner, selectedCollections = null) {
               update: {
                 $set: {
                   ...rest,
-                  ...(ownerObjId ? { ownerId: ownerObjId } : {}),
+                  ...(tenantObjId ? { tenantId: tenantObjId } : {}),
                 },
                 $setOnInsert: { _id: targetId },
               },
@@ -332,9 +339,9 @@ async function syncOwnerReferenceData(owner, selectedCollections = null) {
       error: err?.message || 'Failed to sync categories & master tables',
     };
   } finally {
-    if (ownerConn) {
+    if (tenantConn) {
       try {
-        await ownerConn.close();
+        await tenantConn.close();
       } catch {
         // Ignore close errors
       }
@@ -343,8 +350,8 @@ async function syncOwnerReferenceData(owner, selectedCollections = null) {
 }
 
 module.exports = {
-  syncOwnerReferenceData,
-  getOwnerSeedPreview,
+  syncTenantReferenceData,
+  getTenantSeedPreview,
   stripImageFields,
   REFERENCE_MODELS,
 };

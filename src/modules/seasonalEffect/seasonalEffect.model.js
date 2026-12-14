@@ -2,9 +2,9 @@ const mongoose = require('mongoose');
 
 const seasonalEffectSchema = new mongoose.Schema(
   {
-    ownerId: {
+    tenantId: {
       type: mongoose.Schema.Types.ObjectId,
-      ref: 'Owner',
+      ref: 'Tenant',
       default: null,
       index: true,
     },
@@ -39,7 +39,7 @@ const seasonalEffectSchema = new mongoose.Schema(
       type: String,
       trim: true,
       maxlength: 16,
-      default: '❄',
+      default: 'â„',
     },
     image: {
       url: { type: String, trim: true, default: '' },

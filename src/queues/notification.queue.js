@@ -90,10 +90,10 @@ function runDirectAsync(label, handler) {
   });
 }
 
-function withCurrentTenantOwner(payload = {}) {
-  if (payload && payload._ownerId !== undefined) return payload;
-  const ownerId = getRequestContext('ownerId');
-  return ownerId ? { ...payload, _ownerId: String(ownerId) } : payload;
+function withCurrentTenant(payload = {}) {
+  if (payload && payload._tenantId !== undefined) return payload;
+  const tenantId = getRequestContext('tenantId');
+  return tenantId ? { ...payload, _tenantId: String(tenantId) } : payload;
 }
 
 /**
@@ -101,7 +101,7 @@ function withCurrentTenantOwner(payload = {}) {
  */
 async function enqueueEmail(mailOptions = {}, jobOptions = {}) {
   const { emailQueue: queue } = getQueues();
-  const payload = withCurrentTenantOwner({
+  const payload = withCurrentTenant({
     ...mailOptions,
     ...(Array.isArray(mailOptions.attachments)
       ? { attachments: serializeAttachments(mailOptions.attachments) }
@@ -124,7 +124,7 @@ async function enqueueEmail(mailOptions = {}, jobOptions = {}) {
  */
 async function enqueueOrderInvoiceEmail({ orderId, requestOrigin = null }, jobOptions = {}) {
   const { emailQueue: queue } = getQueues();
-  const payload = withCurrentTenantOwner({ orderId: String(orderId), requestOrigin });
+  const payload = withCurrentTenant({ orderId: String(orderId), requestOrigin });
 
   if (!queue) {
     runDirectAsync(EMAIL_JOB_NAMES.ORDER_INVOICE_EMAIL, () =>
@@ -153,7 +153,7 @@ async function enqueueOrderInvoiceWhatsApp({ orderId }, jobOptions = {}) {
  */
 async function enqueueWhatsAppNotification(jobName, payload = {}, jobOptions = {}) {
   const { whatsappQueue: queue } = getQueues();
-  const scopedPayload = withCurrentTenantOwner(payload);
+  const scopedPayload = withCurrentTenant(payload);
 
   if (!queue) {
     runDirectAsync(jobName, () => processWhatsAppJob(jobName, scopedPayload));

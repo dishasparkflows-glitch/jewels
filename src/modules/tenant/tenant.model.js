@@ -1,11 +1,11 @@
 const mongoose = require('mongoose');
 const { encryptDatabaseUrl } = require('../../utils/encryption');
 
-const ownerSchema = new mongoose.Schema(
+const tenantSchema = new mongoose.Schema(
   {
     name: {
       type: String,
-      required: [true, 'Owner / client name is required'],
+      required: [true, 'Tenant / client name is required'],
       unique: true,
       trim: true,
       index: true,
@@ -38,14 +38,14 @@ const ownerSchema = new mongoose.Schema(
   },
   {
     versionKey: false,
-    collection: 'owners',
+    collection: 'tenants',
   }
 );
 
-ownerSchema.pre('save', function encryptOwnerDatabaseUrl() {
+tenantSchema.pre('save', function encryptTenantDatabaseUrl() {
   if (this.isModified('databaseUrl') && this.databaseUrl) {
     this.databaseUrl = encryptDatabaseUrl(this.databaseUrl);
   }
 });
 
-module.exports = mongoose.model('Owner', ownerSchema, 'owners');
+module.exports = mongoose.model('Tenant', tenantSchema, 'tenants');

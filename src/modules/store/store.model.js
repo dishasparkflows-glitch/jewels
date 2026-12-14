@@ -2,9 +2,9 @@ const mongoose = require('mongoose');
 
 const storeSchema = new mongoose.Schema(
   {
-    ownerId: {
+    tenantId: {
       type: mongoose.Schema.Types.ObjectId,
-      ref: 'Owner',
+      ref: 'Tenant',
       default: null,
       index: true,
     },
@@ -105,7 +105,7 @@ const storeSchema = new mongoose.Schema(
     timings: {
       type: String,
       trim: true,
-      default: '10:30 AM – 8:30 PM (Mon – Sun)',
+      default: '10:30 AM â€“ 8:30 PM (Mon â€“ Sun)',
     },
     image: {
       url: { type: String, default: '' },

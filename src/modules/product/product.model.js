@@ -119,13 +119,13 @@ const seoSchema = new mongoose.Schema({
 
 const productSchema = new mongoose.Schema(
   {
-    ownerId: {
+    tenantId: {
       type: mongoose.Schema.Types.ObjectId,
-      ref: 'Owner',
+      ref: 'Tenant',
       default: null,
       index: true,
     },
-    // ── Structured Product Blocks ─────────────────────────────
+    // â”€â”€ Structured Product Blocks â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     basicInfo: {
       type: basicInfoSchema,
       default: undefined,
@@ -198,7 +198,7 @@ const productSchema = new mongoose.Schema(
       default: undefined,
     },
 
-    // ── Media & Color Images ──────────────────────────────────
+    // â”€â”€ Media & Color Images â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     productType: {
       type: String,
       enum: ['gold', 'silver', 'diamond'],
@@ -210,7 +210,7 @@ const productSchema = new mongoose.Schema(
       default: false,
       index: true,
     },
-    // ── Loose Diamond Fields (when productType === 'diamond') ─
+    // â”€â”€ Loose Diamond Fields (when productType === 'diamond') â”€
     price: {
       type: Number,
       min: [0, 'Price cannot be negative'],
@@ -309,7 +309,7 @@ const productSchema = new mongoose.Schema(
       default: undefined,
     },
 
-    // ── Stone Configurations ──────────────────────────────────
+    // â”€â”€ Stone Configurations â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     stoneConfigType: {
       type: String,
       enum: ['centerDiamond', 'colorStone'],
@@ -371,13 +371,13 @@ const productSchema = new mongoose.Schema(
       default: undefined,
     },
 
-    // ── Product Variants ──────────────────────────────────────
+    // â”€â”€ Product Variants â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     variants: {
       type: [variantSchema],
       default: undefined,
     },
 
-    // ── Status & Metadata ─────────────────────────────────────
+    // â”€â”€ Status & Metadata â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     stockStatus: {
       type: String,
     },
@@ -410,7 +410,7 @@ const productSchema = new mongoose.Schema(
       default: undefined,
     },
 
-    // ── Social Proof & Urgency (Demo Metrics) ─────────────────
+    // â”€â”€ Social Proof & Urgency (Demo Metrics) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     demoMetrics: {
       soldCount: {
         type: Number,

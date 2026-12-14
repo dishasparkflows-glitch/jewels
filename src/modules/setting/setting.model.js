@@ -23,9 +23,9 @@ const footerLinkSchema = new mongoose.Schema(
 
 const settingSchema = new mongoose.Schema(
   {
-    ownerId: {
+    tenantId: {
       type: mongoose.Schema.Types.ObjectId,
-      ref: 'Owner',
+      ref: 'Tenant',
       default: null,
       index: true,
     },
@@ -466,7 +466,7 @@ const settingSchema = new mongoose.Schema(
         type: String,
         trim: true,
         maxlength: 16,
-        default: '❄',
+        default: 'â„',
       },
       customImageUrl: {
         type: String,

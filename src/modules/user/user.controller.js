@@ -59,7 +59,7 @@ const BLOCKED_SELF_UPDATE_FIELDS = [
   'isActive',
   'password',
   'createdBy',
-  'ownerId',
+  'tenantId',
   'statistics',
   'auth',
   'meta',

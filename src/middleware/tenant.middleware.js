@@ -1,13 +1,16 @@
-const Owner = require('../modules/owner/owner.model');
+const mongoose = require('mongoose');
+const Tenant = require('../modules/tenant/tenant.model');
+require('../modules/frontend/frontend.model');
 const env = require('../config/env');
 const tenantDbManager = require('../db/tenantDbManager');
 const { setRequestContext } = require('../utils/context');
+const { decodeTokenFromRequest } = require('./auth.middleware');
 
 const HOSTNAME_REGEX =
   /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/;
 
-const OWNER_LOOKUP_CACHE_TTL_MS = 30 * 1000;
-let ownerDomainCache = {
+const TENANT_LOOKUP_CACHE_TTL_MS = 30 * 1000;
+let tenantDomainCache = {
   expiresAt: 0,
   byDomain: new Map(),
 };
@@ -33,7 +36,6 @@ function normalizeHostname(raw = '') {
     if (candidate.includes('@') || /[\s/?#\\]/.test(candidate)) {
       return null;
     }
-    // Strip optional port (IPv4/domain)
     const parts = candidate.split(':');
     if (parts.length > 2) return null;
     candidate = parts[0];
@@ -72,74 +74,82 @@ function getConfiguredMasterDomains() {
   return domains;
 }
 
-function extractOwnerDomains(websiteUrl = '') {
+function extractTenantDomains(websiteUrl = '') {
   return String(websiteUrl || '')
     .split(/[\s,;|\n]+/)
     .map((entry) => normalizeHostname(entry))
     .filter(Boolean);
 }
 
-function invalidateOwnerLookupCache() {
-  ownerDomainCache = {
+function invalidateTenantLookupCache() {
+  tenantDomainCache = {
     expiresAt: 0,
     byDomain: new Map(),
   };
 }
 
-async function getOwnerDomainMap() {
-  if (ownerDomainCache.expiresAt > Date.now() && ownerDomainCache.byDomain.size > 0) {
-    return ownerDomainCache.byDomain;
+async function getTenantDomainMap() {
+  if (tenantDomainCache.expiresAt > Date.now() && tenantDomainCache.byDomain.size > 0) {
+    return tenantDomainCache.byDomain;
   }
 
-  const owners = await Owner.find({ 'meta.deletedAt': null })
+  const tenants = await Tenant.find({ 'meta.deletedAt': null })
     .populate('selectedFrontend', 'key name status')
     .lean();
 
   const map = new Map();
-  for (const owner of owners) {
-    const domains = extractOwnerDomains(owner.websiteUrl);
+  for (const tenant of tenants) {
+    const domains = extractTenantDomains(tenant.websiteUrl);
     for (const domain of domains) {
       if (!map.has(domain)) {
-        map.set(domain, owner);
+        map.set(domain, tenant);
       }
-      // Register www alias only if exact key is not already claimed
       const withoutWww = domain.replace(/^www\./, '');
       const withWww = domain.startsWith('www.') ? domain : `www.${domain}`;
       if (withoutWww !== domain && !map.has(withoutWww)) {
-        map.set(withoutWww, owner);
+        map.set(withoutWww, tenant);
       }
       if (withWww !== domain && !map.has(withWww)) {
-        map.set(withWww, owner);
+        map.set(withWww, tenant);
       }
     }
   }
 
-  ownerDomainCache = {
-    expiresAt: Date.now() + OWNER_LOOKUP_CACHE_TTL_MS,
+  tenantDomainCache = {
+    expiresAt: Date.now() + TENANT_LOOKUP_CACHE_TTL_MS,
     byDomain: map,
   };
   return map;
 }
 
-function sanitizeOwnerForRequest(owner) {
-  if (!owner) return null;
+function sanitizeTenantForRequest(tenant) {
+  if (!tenant) return null;
   return {
-    _id: owner._id,
-    name: owner.name,
-    websiteUrl: owner.websiteUrl,
-    status: owner.status,
-    allowedModules: Array.isArray(owner.allowedModules) ? owner.allowedModules : [],
-    selectedFrontend: owner.selectedFrontend || null,
+    _id: tenant._id,
+    name: tenant.name,
+    websiteUrl: tenant.websiteUrl,
+    status: tenant.status,
+    allowedModules: Array.isArray(tenant.allowedModules) ? tenant.allowedModules : [],
+    selectedFrontend: tenant.selectedFrontend || null,
   };
+}
+
+function slugifyTenantKey(name = '') {
+  return String(name || '')
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9_-]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 40);
 }
 
 function isMasterOnlyManagementPath(reqPath = '') {
   const p = '/' + String(reqPath || '').replace(/^\/+/, '').toLowerCase();
   if (p === '/frontends' || p.startsWith('/frontends/')) return true;
-  if (p === '/owners' || p === '/owners/' || p === '/owners/lookup' || p === '/owners/bulk-delete') {
+  if (p === '/tenants' || p === '/tenants/' || p === '/tenants/lookup' || p === '/tenants/bulk-delete') {
     return true;
   }
-  if (/^\/owners\/[a-f0-9]{24}(?:\/(?:seed-preview|seed-data))?$/.test(p)) {
+  if (/^\/tenants\/[a-f0-9]{24}(?:\/(?:seed-preview|seed-data))?$/.test(p)) {
     return true;
   }
   return false;
@@ -151,19 +161,17 @@ function isMasterOnlyManagementPath(reqPath = '') {
  * 2. If `req.hostname` is the shared API/Master host AND the browser sent `Origin` / `Referer`
  *    from a client domain, use that Origin hostname so cross-origin SPAs resolve cleanly.
  */
-function resolveIncomingHostname(req, ownerMap, masterDomains) {
+function resolveIncomingHostname(req, tenantMap, masterDomains) {
   const hostHeaderRaw = req.hostname || req.headers?.host;
   const hostName = normalizeHostname(hostHeaderRaw);
   if (!hostName) {
     return { error: 'Invalid or malformed request hostname' };
   }
 
-  // Direct reverse-proxy or host-based routing directly matches an Owner domain
-  if (ownerMap.has(hostName)) {
+  if (tenantMap.has(hostName)) {
     return { hostname: hostName };
   }
 
-  // Cross-origin SPA calling a shared Master/API host: inspect Origin / Referer
   if (masterDomains.has(hostName)) {
     const originHeader = req.headers?.origin || req.headers?.referer || '';
     if (originHeader) {
@@ -171,7 +179,7 @@ function resolveIncomingHostname(req, ownerMap, masterDomains) {
       if (!originHost) {
         return { error: 'Invalid Origin header' };
       }
-      if (!masterDomains.has(originHost) || ownerMap.has(originHost)) {
+      if (!masterDomains.has(originHost) || tenantMap.has(originHost)) {
         return { hostname: originHost };
       }
     }
@@ -182,15 +190,15 @@ function resolveIncomingHostname(req, ownerMap, masterDomains) {
 
 /**
  * Multi-tenant Domain & Database Resolution Middleware.
- * Resolves owner strictly from validated incoming domain (never frontend ownerId / DB URLs),
- * connects/reuses the owner's isolated MongoDB pool, and binds `req.owner` + `req.tenantDb`.
+ * Resolves tenant strictly from validated incoming domain (or authenticated super_admin x-tenant-id preview),
+ * connects/reuses the tenant's isolated MongoDB pool, and binds `req.tenant` + `req.tenantDb`.
  */
 const tenantMiddleware = async (req, res, next) => {
   try {
-    const [ownerMap] = await Promise.all([getOwnerDomainMap()]);
+    const [tenantMap] = await Promise.all([getTenantDomainMap()]);
     const masterDomains = getConfiguredMasterDomains();
 
-    const { hostname, error } = resolveIncomingHostname(req, ownerMap, masterDomains);
+    const { hostname, error } = resolveIncomingHostname(req, tenantMap, masterDomains);
     if (error || !hostname) {
       return res.status(400).json({
         success: false,
@@ -198,54 +206,89 @@ const tenantMiddleware = async (req, res, next) => {
       });
     }
 
-    const matchedOwner = ownerMap.get(hostname) || null;
+    let matchedTenant = tenantMap.get(hostname) || null;
+    let isSuperAdminPreview = false;
 
-    if (!matchedOwner) {
-      // Allow Master / Super Admin domain requests to operate on the Master DB
+    if (!matchedTenant) {
       if (masterDomains.has(hostname)) {
-        req.owner = null;
-        req.tenantDb = null;
-        req.ownerDomain = hostname;
-        return next();
-      }
+        const rawPreviewTenantId = String(req.headers?.['x-tenant-id'] || '').trim();
+        if (
+          rawPreviewTenantId &&
+          mongoose.Types.ObjectId.isValid(rawPreviewTenantId) &&
+          !isMasterOnlyManagementPath(req.path)
+        ) {
+          const { decoded, error: tokenErr } = decodeTokenFromRequest(req);
+          const isAuthenticatedSuperAdmin = Boolean(
+            !tokenErr && decoded?.role === 'super_admin' && !decoded?.tenantId
+          );
+          const allowLocalStorefrontPreview = env.NODE_ENV !== 'production';
 
-      return res.status(404).json({
-        success: false,
-        message: `Domain "${hostname}" is not registered. Tenant access denied.`,
-      });
+          if (isAuthenticatedSuperAdmin || allowLocalStorefrontPreview) {
+            const previewTenant = await Tenant.findOne({
+              _id: rawPreviewTenantId,
+              'meta.deletedAt': null,
+            })
+              .populate('selectedFrontend', 'key name status')
+              .lean();
+
+            if (!previewTenant) {
+              return res.status(404).json({
+                success: false,
+                message: 'Preview tenant not found.',
+              });
+            }
+            matchedTenant = previewTenant;
+            isSuperAdminPreview = isAuthenticatedSuperAdmin;
+          }
+        }
+
+        if (!matchedTenant) {
+          req.tenant = null;
+          req.tenantDb = null;
+          req.tenantDomain = hostname;
+          req.isSuperAdminPreview = false;
+          return next();
+        }
+      } else {
+        return res.status(404).json({
+          success: false,
+          message: `Domain "${hostname}" is not registered. Tenant access denied.`,
+        });
+      }
     }
 
-    if (matchedOwner.status !== 'active') {
+    if (matchedTenant.status !== 'active') {
       return res.status(403).json({
         success: false,
-        message: `Access denied. Website owner "${matchedOwner.name}" is currently inactive.`,
+        message: `Access denied. Tenant "${matchedTenant.name}" is currently inactive.`,
       });
     }
 
-    // Tenant domains can never mutate or list Master DB Owners / Frontends catalog
     if (isMasterOnlyManagementPath(req.path)) {
       return res.status(403).json({
         success: false,
-        message: 'Access denied. Master owner management endpoints are not accessible from tenant domains.',
+        message: 'Access denied. Master tenant management endpoints are not accessible from tenant domains.',
       });
     }
 
-    if (!matchedOwner.databaseUrl) {
+    if (!matchedTenant.databaseUrl) {
       return res.status(500).json({
         success: false,
-        message: 'Tenant database URL is missing for this website owner.',
+        message: 'Tenant database URL is missing for this tenant.',
       });
     }
 
-    const tenantConnection = await tenantDbManager.getTenantConnection(matchedOwner);
-    const safeOwner = sanitizeOwnerForRequest(matchedOwner);
+    const tenantConnection = await tenantDbManager.getTenantConnection(matchedTenant);
+    const safeTenant = sanitizeTenantForRequest(matchedTenant);
 
-    req.owner = safeOwner;
+    req.tenant = safeTenant;
     req.tenantDb = tenantConnection;
-    req.ownerDomain = hostname;
+    req.tenantDomain = hostname;
+    req.isSuperAdminPreview = isSuperAdminPreview;
 
-    setRequestContext('owner', safeOwner);
-    setRequestContext('ownerId', String(safeOwner._id));
+    setRequestContext('tenant', safeTenant);
+    setRequestContext('tenantId', String(safeTenant._id));
+    setRequestContext('tenantSlug', slugifyTenantKey(safeTenant.name));
     setRequestContext('tenantDb', tenantConnection);
 
     return next();
@@ -263,12 +306,12 @@ async function isRegisteredOrigin(origin) {
   if (!host) return false;
   const masterDomains = getConfiguredMasterDomains();
   if (masterDomains.has(host)) return true;
-  const map = await getOwnerDomainMap();
+  const map = await getTenantDomainMap();
   return Boolean(map.get(host));
 }
 
 module.exports = tenantMiddleware;
 module.exports.normalizeHostname = normalizeHostname;
-module.exports.invalidateOwnerLookupCache = invalidateOwnerLookupCache;
-module.exports.sanitizeOwnerForRequest = sanitizeOwnerForRequest;
+module.exports.invalidateTenantLookupCache = invalidateTenantLookupCache;
+module.exports.sanitizeTenantForRequest = sanitizeTenantForRequest;
 module.exports.isRegisteredOrigin = isRegisteredOrigin;

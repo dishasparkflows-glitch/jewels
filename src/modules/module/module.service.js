@@ -1,7 +1,7 @@
 const mongoose = require('mongoose');
 const Module = require('./module.model');
 const Frontend = require('../frontend/frontend.model');
-const { SYSTEM_MODULES } = require('../owner/owner.modules');
+const { SYSTEM_MODULES } = require('../tenant/tenant.modules');
 const ApiError = require('../../utils/ApiError');
 const { escapeRegex } = require('../../utils/string');
 const { decryptDatabaseUrl } = require('../../utils/encryption');
@@ -51,9 +51,9 @@ class ModuleService {
     const now = new Date();
     const localModules = [
       ...SYSTEM_MODULES,
-      ...(SYSTEM_MODULES.some((m) => m.id === 'owners')
+      ...(SYSTEM_MODULES.some((m) => m.id === 'tenants')
         ? []
-        : [{ id: 'owners', title: 'Website Owners', group: 'Analytics & Administration', path: '/owners' }]),
+        : [{ id: 'tenants', title: 'Tenants', group: 'Analytics & Administration', path: '/tenants' }]),
     ];
     const ops = localModules.map((mod) => ({
       updateOne: {
@@ -87,11 +87,11 @@ class ModuleService {
   }
 
   /**
-   * Syncs the `modules` collection inside an owner's target database (`owner.databaseUrl`)
-   * with each module's name and status (`active` if owner is active & module is in allowedModules, else `inactive`).
+   * Syncs the `modules` collection inside a tenant's target database (`tenant.databaseUrl`)
+   * with each module's name and status (`active` if tenant is active & module is in allowedModules, else `inactive`).
    */
-  async syncOwnerDatabaseModules(owner) {
-    const databaseUrl = decryptDatabaseUrl(owner?.databaseUrl);
+  async syncTenantDatabaseModules(tenant) {
+    const databaseUrl = decryptDatabaseUrl(tenant?.databaseUrl);
     if (!databaseUrl) return { synced: false, error: 'Missing databaseUrl' };
     if (!/^mongodb(\+srv)?:\/\//i.test(databaseUrl)) {
       return {
@@ -100,35 +100,35 @@ class ModuleService {
       };
     }
 
-    const allowedSet = new Set(Array.isArray(owner.allowedModules) ? owner.allowedModules : []);
-    const ownerActive = owner.status === 'active';
-    const ownerObjId =
-      owner?._id && mongoose.Types.ObjectId.isValid(String(owner._id))
-        ? new mongoose.Types.ObjectId(String(owner._id))
+    const allowedSet = new Set(Array.isArray(tenant.allowedModules) ? tenant.allowedModules : []);
+    const tenantActive = tenant.status === 'active';
+    const tenantObjId =
+      tenant?._id && mongoose.Types.ObjectId.isValid(String(tenant._id))
+        ? new mongoose.Types.ObjectId(String(tenant._id))
         : null;
     const now = new Date();
 
-    let ownerConn = null;
+    let tenantConn = null;
     try {
-      ownerConn = await mongoose.createConnection(databaseUrl, {
+      tenantConn = await mongoose.createConnection(databaseUrl, {
         serverSelectionTimeoutMS: 10000,
         connectTimeoutMS: 10000,
       }).asPromise();
 
-      // Avoid overwriting the central admin database's own modules catalog if an owner points to the same DB
+      // Avoid overwriting the central admin database's own modules catalog if a tenant points to the same DB
       if (
         mongoose.connection.readyState === 1 &&
-        ownerConn.host === mongoose.connection.host &&
-        ownerConn.name === mongoose.connection.name
+        tenantConn.host === mongoose.connection.host &&
+        tenantConn.name === mongoose.connection.name
       ) {
         return { synced: false, reason: 'Target database matches central database' };
       }
 
-      const col = ownerConn.db.collection('modules');
+      const col = tenantConn.db.collection('modules');
       await this.prepareModulesCollection(col);
 
       const ops = SYSTEM_MODULES.map((mod) => {
-        const status = ownerActive && allowedSet.has(mod.id) ? 'active' : 'inactive';
+        const status = tenantActive && allowedSet.has(mod.id) ? 'active' : 'inactive';
         return {
           updateOne: {
             filter: { slug: mod.id },
@@ -139,7 +139,7 @@ class ModuleService {
                 group: mod.group || 'General',
                 path: mod.path || '',
                 status,
-                ...(ownerObjId ? { ownerId: ownerObjId } : {}),
+                ...(tenantObjId ? { tenantId: tenantObjId } : {}),
                 'meta.updatedAt': now,
                 'meta.deletedAt': null,
               },
@@ -159,9 +159,9 @@ class ModuleService {
         await col.bulkWrite(ops, { ordered: false });
       }
 
-      // Ensure any extra/stale modules in the target DB are aligned with the owner's status & permissions
+      // Ensure any extra/stale modules in the target DB are aligned with the tenant's status & permissions
       const systemSlugs = SYSTEM_MODULES.map((m) => m.id);
-      if (!ownerActive) {
+      if (!tenantActive) {
         await col.updateMany(
           { slug: { $nin: systemSlugs }, 'meta.deletedAt': null },
           { $set: { status: 'inactive', 'meta.updatedAt': now } }
@@ -184,39 +184,39 @@ class ModuleService {
       await col.createIndex({ slug: 1 }, { unique: true }).catch(() => {});
       await col.createIndex({ status: 1 }).catch(() => {});
 
-      // Sync owner's selectedFrontend into their database's settings collection
-      if (owner.selectedFrontend || owner.selectedFrontendKey) {
-        let frontendKey = owner.selectedFrontendKey || owner.selectedFrontend?.key || '';
-        if (!frontendKey && owner.selectedFrontend) {
-          if (mongoose.Types.ObjectId.isValid(String(owner.selectedFrontend))) {
-            const frontendDoc = await Frontend.findById(owner.selectedFrontend).select('key').lean();
+      // Sync tenant's selectedFrontend into their database's settings collection
+      if (tenant.selectedFrontend || tenant.selectedFrontendKey) {
+        let frontendKey = tenant.selectedFrontendKey || tenant.selectedFrontend?.key || '';
+        if (!frontendKey && tenant.selectedFrontend) {
+          if (mongoose.Types.ObjectId.isValid(String(tenant.selectedFrontend))) {
+            const frontendDoc = await Frontend.findById(tenant.selectedFrontend).select('key').lean();
             frontendKey = frontendDoc?.key || 'frontend-a';
           } else {
-            frontendKey = String(owner.selectedFrontend).trim();
+            frontendKey = String(tenant.selectedFrontend).trim();
           }
         }
         frontendKey = frontendKey || 'frontend-a';
 
-        const settingsCol = ownerConn.db.collection('settings');
+        const settingsCol = tenantConn.db.collection('settings');
         const existingSetting = await settingsCol.findOne({ 'meta.deletedAt': null });
         if (existingSetting) {
           await settingsCol.updateOne(
             { _id: existingSetting._id },
-            { $set: { selectedFrontend: frontendKey, ...(ownerObjId ? { ownerId: ownerObjId } : {}) } }
+            { $set: { selectedFrontend: frontendKey, ...(tenantObjId ? { tenantId: tenantObjId } : {}) } }
           );
         } else {
           await settingsCol.insertOne({
             selectedFrontend: frontendKey,
-            ...(ownerObjId ? { ownerId: ownerObjId } : {}),
+            ...(tenantObjId ? { tenantId: tenantObjId } : {}),
           });
         }
-        await ownerConn.db
+        await tenantConn.db
           .collection('website_theme_settings')
           .updateOne(
             { key: 'storefront' },
             {
               $inc: { revision: 1 },
-              $set: { updatedAt: now, ...(ownerObjId ? { ownerId: ownerObjId } : {}) },
+              $set: { updatedAt: now, ...(tenantObjId ? { tenantId: tenantObjId } : {}) },
             },
             { upsert: true }
           )
@@ -226,17 +226,17 @@ class ModuleService {
       const activeCount = ops.filter((op) => op.updateOne.update.$set.status === 'active').length;
       return {
         synced: true,
-        database: ownerConn.name,
+        database: tenantConn.name,
         totalModules: ops.length,
         activeCount,
         inactiveCount: ops.length - activeCount,
       };
     } catch (err) {
-      console.warn(`⚠️ Failed to sync modules table for owner "${owner?.name || 'unknown'}":`, err.message);
+      console.warn(`⚠️ Failed to sync modules table for tenant "${tenant?.name || 'unknown'}":`, err.message);
       return { synced: false, error: err.message };
     } finally {
-      if (ownerConn) {
-        await ownerConn.close().catch(() => {});
+      if (tenantConn) {
+        await tenantConn.close().catch(() => {});
       }
     }
   }

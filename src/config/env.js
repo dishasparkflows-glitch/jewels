@@ -24,6 +24,7 @@ module.exports = {
   
   // Database & Cache
   MONGODB_URI: process.env.MONGODB_URI || 'mongodb://localhost:27017/neirah',
+  TENANT_CLUSTER_URI: process.env.TENANT_CLUSTER_URI || '',
   REDIS_URL: process.env.REDIS_URL || 'redis://127.0.0.1:6379',
 
   // Authentication & Security

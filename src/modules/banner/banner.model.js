@@ -83,9 +83,9 @@ const collectionLayoutConfigSchema = new mongoose.Schema(
 
 const bannerSchema = new mongoose.Schema(
   {
-    ownerId: {
+    tenantId: {
       type: mongoose.Schema.Types.ObjectId,
-      ref: 'Owner',
+      ref: 'Tenant',
       default: null,
       index: true,
     },

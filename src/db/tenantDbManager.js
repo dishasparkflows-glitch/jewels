@@ -27,25 +27,25 @@ function isValidMongoUri(uri = '') {
 
 class TenantDbManager {
   constructor() {
-    /** @type {Map<string, { ownerId: string, ownerName: string, connection: import('mongoose').Connection, urlHash: string, createdAt: number, lastUsedAt: number }>} */
+    /** @type {Map<string, { tenantId: string, tenantName: string, connection: import('mongoose').Connection, urlHash: string, createdAt: number, lastUsedAt: number }>} */
     this.connections = new Map();
     /** @type {Map<string, Promise<import('mongoose').Connection>>} */
     this.pendingConnections = new Map();
   }
 
   /**
-   * Returns a healthy cached Mongoose Connection for the given owner, or creates one.
-   * Deduplicates simultaneous connection attempts for the same ownerId.
+   * Returns a healthy cached Mongoose Connection for the given tenant, or creates one.
+   * Deduplicates simultaneous connection attempts for the same tenantId.
    */
-  async getTenantConnection(owner) {
-    const ownerId = owner?._id ? String(owner._id) : '';
-    if (!ownerId) {
-      const err = new Error('Owner ID is required to establish tenant database connection');
+  async getTenantConnection(tenant) {
+    const tenantId = tenant?._id ? String(tenant._id) : '';
+    if (!tenantId) {
+      const err = new Error('Tenant ID is required to establish tenant database connection');
       err.statusCode = 400;
       throw err;
     }
 
-    const decryptedUrl = decryptDatabaseUrl(owner.databaseUrl);
+    const decryptedUrl = decryptDatabaseUrl(tenant.databaseUrl);
     if (!decryptedUrl || !isValidMongoUri(decryptedUrl)) {
       const err = new Error('Tenant database configuration is invalid or missing');
       err.statusCode = 500;
@@ -53,7 +53,7 @@ class TenantDbManager {
     }
 
     const urlHash = hashDatabaseUrl(decryptedUrl);
-    const cached = this.connections.get(ownerId);
+    const cached = this.connections.get(tenantId);
 
     if (cached) {
       const state = cached.connection?.readyState;
@@ -63,34 +63,34 @@ class TenantDbManager {
         return cached.connection;
       }
 
-      if (cached.urlHash === urlHash && state === 2 && this.pendingConnections.has(ownerId)) {
-        return this.pendingConnections.get(ownerId);
+      if (cached.urlHash === urlHash && state === 2 && this.pendingConnections.has(tenantId)) {
+        return this.pendingConnections.get(tenantId);
       }
 
       // Stale, disconnected, or rotated databaseUrl -> close old connection before reconnecting
-      await this.closeTenantConnection(ownerId);
+      await this.closeTenantConnection(tenantId);
     }
 
-    if (this.pendingConnections.has(ownerId)) {
-      return this.pendingConnections.get(ownerId);
+    if (this.pendingConnections.has(tenantId)) {
+      return this.pendingConnections.get(tenantId);
     }
 
     const connectPromise = this._createAndCacheConnection({
-      ownerId,
-      ownerName: owner.name || ownerId,
+      tenantId,
+      tenantName: tenant.name || tenantId,
       databaseUrl: decryptedUrl,
       urlHash,
     }).finally(() => {
-      if (this.pendingConnections.get(ownerId) === connectPromise) {
-        this.pendingConnections.delete(ownerId);
+      if (this.pendingConnections.get(tenantId) === connectPromise) {
+        this.pendingConnections.delete(tenantId);
       }
     });
 
-    this.pendingConnections.set(ownerId, connectPromise);
+    this.pendingConnections.set(tenantId, connectPromise);
     return connectPromise;
   }
 
-  async _createAndCacheConnection({ ownerId, ownerName, databaseUrl, urlHash }) {
+  async _createAndCacheConnection({ tenantId, tenantName, databaseUrl, urlHash }) {
     if (this.connections.size >= MAX_TENANT_CONNECTIONS) {
       await this._evictLeastRecentlyUsed();
     }
@@ -106,16 +106,16 @@ class TenantDbManager {
 
     conn.on('error', (err) => {
       console.error(
-        `❌ [TenantDB:${ownerName}] Connection error (${redactMongoUri(databaseUrl)}):`,
+        `❌ [TenantDB:${tenantName}] Connection error (${redactMongoUri(databaseUrl)}):`,
         err?.message || err
       );
     });
 
     conn.on('disconnected', () => {
-      console.warn(`⚠️ [TenantDB:${ownerName}] Disconnected`);
-      const entry = this.connections.get(ownerId);
+      console.warn(`⚠️ [TenantDB:${tenantName}] Disconnected`);
+      const entry = this.connections.get(tenantId);
       if (entry && entry.connection === conn) {
-        this.connections.delete(ownerId);
+        this.connections.delete(tenantId);
       }
     });
 
@@ -124,16 +124,16 @@ class TenantDbManager {
       ensureTenantModelsRegistered(conn);
 
       const now = Date.now();
-      this.connections.set(ownerId, {
-        ownerId,
-        ownerName,
+      this.connections.set(tenantId, {
+        tenantId,
+        tenantName,
         connection: conn,
         urlHash,
         createdAt: now,
         lastUsedAt: now,
       });
 
-      console.log(`✅ [TenantDB:${ownerName}] Connected (${conn.name || 'tenant_db'})`);
+      console.log(`✅ [TenantDB:${tenantName}] Connected (${conn.name || 'tenant_db'})`);
       return conn;
     } catch (error) {
       try {
@@ -147,8 +147,8 @@ class TenantDbManager {
         error?.name === 'MongooseServerSelectionError';
       const wrapped = new Error(
         isTimeout
-          ? `Tenant database connection timed out or is unreachable for ${ownerName}`
-          : `Failed to connect to tenant database for ${ownerName}`
+          ? `Tenant database connection timed out or is unreachable for ${tenantName}`
+          : `Failed to connect to tenant database for ${tenantName}`
       );
       wrapped.statusCode = 503;
       wrapped.cause = error;
@@ -157,21 +157,21 @@ class TenantDbManager {
   }
 
   /**
-   * Resolves an owner from Master DB by ownerId and acquires a healthy tenant connection
+   * Resolves a tenant from Master DB by tenantId and acquires a healthy tenant connection
    * (used by background workers running outside HTTP requests).
    */
-  async getTenantConnectionByOwnerId(ownerId) {
-    const id = ownerId ? String(ownerId) : '';
+  async getTenantConnectionByTenantId(tenantId) {
+    const id = tenantId ? String(tenantId) : '';
     if (!id || !mongoose.Types.ObjectId.isValid(id)) {
       return null;
     }
 
-    const Owner = require('../modules/owner/owner.model');
-    const owner = await Owner.findOne({ _id: id, 'meta.deletedAt': null }).lean();
-    if (!owner || owner.status !== 'active') {
+    const Tenant = require('../modules/tenant/tenant.model');
+    const tenant = await Tenant.findOne({ _id: id, 'meta.deletedAt': null }).lean();
+    if (!tenant || tenant.status !== 'active') {
       return null;
     }
-    return this.getTenantConnection(owner);
+    return this.getTenantConnection(tenant);
   }
 
   async _evictLeastRecentlyUsed() {
@@ -191,8 +191,8 @@ class TenantDbManager {
     }
   }
 
-  async closeTenantConnection(ownerId) {
-    const key = String(ownerId || '');
+  async closeTenantConnection(tenantId) {
+    const key = String(tenantId || '');
     const entry = this.connections.get(key);
     this.connections.delete(key);
 
@@ -214,8 +214,8 @@ class TenantDbManager {
     const tenants = [];
     for (const entry of this.connections.values()) {
       tenants.push({
-        ownerId: entry.ownerId,
-        ownerName: entry.ownerName,
+        tenantId: entry.tenantId,
+        tenantName: entry.tenantName,
         dbName: entry.connection?.name || null,
         readyState: entry.connection?.readyState ?? 0,
         lastUsedAt: new Date(entry.lastUsedAt).toISOString(),

@@ -18,22 +18,31 @@ const { registerCacheInvalidator } = require('../../utils/storefrontCache');
 const { getRequestContext } = require('../../utils/context');
 
 const BOOTSTRAP_CACHE_TTL_MS = 2 * 60 * 1000;
+const INITIAL_BOOTSTRAP_EPOCH = Date.now();
 const bootstrapCaches = new Map();
 const pendingStaticBootstraps = new Map();
+const bootstrapEpochs = new Map();
 
 function getBootstrapScopeKey() {
-  return String(getRequestContext('ownerId') || 'master');
+  return String(getRequestContext('tenantId') || 'master');
+}
+
+function getScopeBootstrapEpoch(scopeKey = getBootstrapScopeKey()) {
+  return bootstrapEpochs.get(scopeKey) || INITIAL_BOOTSTRAP_EPOCH;
 }
 
 function invalidateBootstrapCache() {
-  const ownerId = getRequestContext('ownerId');
-  if (ownerId) {
-    const scope = String(ownerId);
+  const now = Date.now();
+  const tenantId = getRequestContext('tenantId');
+  if (tenantId) {
+    const scope = String(tenantId);
     bootstrapCaches.delete(scope);
     pendingStaticBootstraps.delete(scope);
+    bootstrapEpochs.set(scope, now);
   } else {
     bootstrapCaches.clear();
     pendingStaticBootstraps.clear();
+    bootstrapEpochs.set('master', now);
   }
 }
 
@@ -239,18 +248,19 @@ class CommonService {
    * Returns current master revision number for lightweight freshness checks.
    */
   async getRevision() {
+    const epoch = getScopeBootstrapEpoch();
     try {
       const setting = await Setting.findOne({ 'meta.deletedAt': null }).select('meta.updatedAt').lean();
       const settingTs = setting?.meta?.updatedAt ? new Date(setting.meta.updatedAt).getTime() : 0;
-      const revision = Math.max(settingTs, bootstrapEpoch);
+      const revision = Math.max(settingTs, epoch);
       return {
         revision,
         updatedAt: new Date(revision || Date.now()).toISOString(),
       };
     } catch (_) {
       return {
-        revision: bootstrapEpoch,
-        updatedAt: new Date(bootstrapEpoch).toISOString(),
+        revision: epoch,
+        updatedAt: new Date(epoch).toISOString(),
       };
     }
   }

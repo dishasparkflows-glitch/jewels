@@ -30,16 +30,16 @@ function rehydrateAttachments(attachments = []) {
 }
 
 async function runWithTenantScope(data, fn) {
-  const ownerId = data?._ownerId ? String(data._ownerId) : null;
-  if (!ownerId) {
+  const tenantId = data?._tenantId ? String(data._tenantId) : null;
+  if (!tenantId) {
     return fn();
   }
-  const tenantDb = await tenantDbManager.getTenantConnectionByOwnerId(ownerId);
+  const tenantDb = await tenantDbManager.getTenantConnectionByTenantId(tenantId);
   if (!tenantDb) {
-    throw new Error(`Tenant database unavailable or owner inactive (${ownerId})`);
+    throw new Error(`Tenant database unavailable or tenant inactive (${tenantId})`);
   }
   const store = new Map([
-    ['ownerId', ownerId],
+    ['tenantId', tenantId],
     ['tenantDb', tenantDb],
   ]);
   return asyncLocalStorage.run(store, fn);
@@ -55,7 +55,7 @@ async function processEmailJob(jobName, data = {}) {
           ? { attachments: rehydrateAttachments(data.attachments) }
           : {}),
       };
-      delete mailOptions._ownerId;
+      delete mailOptions._tenantId;
       return sendEmail(mailOptions);
     }
 

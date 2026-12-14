@@ -19,7 +19,7 @@ const reportCache = new Map();
 const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes TTL
 
 function scopeReportCacheKey(cacheKey) {
-  const scope = String(getRequestContext('ownerId') || 'master');
+  const scope = String(getRequestContext('tenantId') || 'master');
   return `${scope}::${cacheKey}`;
 }
 

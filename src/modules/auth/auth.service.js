@@ -2,7 +2,7 @@ const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
 const { OAuth2Client } = require('google-auth-library');
 const User = require('../user/user.model');
-const Owner = require('../owner/owner.model');
+const Tenant = require('../tenant/tenant.model');
 const ApiError = require('../../utils/ApiError');
 const { JWT, STORE_NAME, URL, ROLES } = require('../../config/constants');
 const smsService = require('../sms/sms.service');
@@ -44,37 +44,37 @@ class AuthService {
   // ------------------------------- generate auth token ----------------------------
   generateToken(user) {
     const userEmail = user.auth?.email || '';
-    const contextOwnerId = getRequestContext('ownerId');
-    const resolvedOwnerId = user.ownerId
-      ? String(user.ownerId)
-      : (contextOwnerId ? String(contextOwnerId) : null);
+    const contextTenantId = getRequestContext('tenantId');
+    const resolvedTenantId = user.tenantId
+      ? String(user.tenantId)
+      : (contextTenantId ? String(contextTenantId) : null);
 
     return jwt.sign(
       {
         id: user._id,
         email: userEmail,
         role: user.role,
-        ownerId: resolvedOwnerId,
+        tenantId: resolvedTenantId,
       },
       JWT.SECRET,
       { expiresIn: JWT.EXPIRES_IN }
     );
   }
 
-  async attachOwnerAccess(userObj) {
-    if (!userObj?.ownerId) return userObj;
-    const owner = await Owner.findOne({ _id: userObj.ownerId, 'meta.deletedAt': null })
+  async attachTenantAccess(userObj) {
+    if (!userObj?.tenantId) return userObj;
+    const tenant = await Tenant.findOne({ _id: userObj.tenantId, 'meta.deletedAt': null })
       .select('_id name websiteUrl status allowedModules')
       .lean();
-    if (owner) {
-      userObj.ownerAccess = {
+    if (tenant) {
+      userObj.tenantAccess = {
         restricted: true,
-        inactive: owner.status !== 'active',
-        ownerId: owner._id,
-        ownerName: owner.name,
-        allowedModules: owner.status === 'active' ? (owner.allowedModules || []) : [],
+        inactive: tenant.status !== 'active',
+        tenantId: tenant._id,
+        tenantName: tenant.name,
+        allowedModules: tenant.status === 'active' ? (tenant.allowedModules || []) : [],
       };
-      userObj.allowedModules = userObj.ownerAccess.allowedModules;
+      userObj.allowedModules = userObj.tenantAccess.allowedModules;
     }
     return userObj;
   }
@@ -168,7 +168,7 @@ class AuthService {
       });
     }
 
-    const contextOwnerId = getRequestContext('ownerId');
+    const contextTenantId = getRequestContext('tenantId');
 
     // Construct an explicitly whitelisted user payload (prevents role / status mass assignment)
     const userPayload = {
@@ -186,7 +186,7 @@ class AuthService {
         password,
       },
       role: ROLES.USER,
-      ...(contextOwnerId ? { ownerId: contextOwnerId } : {}),
+      ...(contextTenantId ? { tenantId: contextTenantId } : {}),
     };
 
     const user = await User.create(userPayload);
@@ -269,7 +269,7 @@ class AuthService {
     const token = this.generateToken(user);
     const userObj = user.toObject();
     if (userObj.auth) delete userObj.auth.password;
-    await this.attachOwnerAccess(userObj);
+    await this.attachTenantAccess(userObj);
 
     return { user: userObj, token };
   }
@@ -297,7 +297,7 @@ class AuthService {
 
     if (!user) {
       const fullName = (payload.name || '').trim().split(/\s+/);
-      const contextOwnerId = getRequestContext('ownerId');
+      const contextTenantId = getRequestContext('tenantId');
       user = await User.create({
         profile: {
           firstName: payload.given_name || fullName[0] || email.split('@')[0],
@@ -310,7 +310,7 @@ class AuthService {
           lastLogin: new Date(),
         },
         role: ROLES.USER,
-        ...(contextOwnerId ? { ownerId: contextOwnerId } : {}),
+        ...(contextTenantId ? { tenantId: contextTenantId } : {}),
       });
       await this.notifyAdminsOnNewUser(user, 'google');
     } else {
@@ -325,7 +325,7 @@ class AuthService {
       delete userObj.auth.passwordResetTokenHash;
       delete userObj.auth.passwordResetExpires;
     }
-    await this.attachOwnerAccess(userObj);
+    await this.attachTenantAccess(userObj);
     return { user: userObj, token };
   }
 

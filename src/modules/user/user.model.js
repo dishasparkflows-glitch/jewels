@@ -82,9 +82,9 @@ const userSchema = new mongoose.Schema(
       enum: ['super_admin', 'admin', 'user'],
       default: 'user',
     },
-    ownerId: {
+    tenantId: {
       type: mongoose.Schema.Types.ObjectId,
-      ref: 'Owner',
+      ref: 'Tenant',
       default: null,
       index: true,
     },

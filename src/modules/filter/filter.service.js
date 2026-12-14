@@ -24,9 +24,9 @@ const storefrontFiltersCache = new Map();
 const pendingStorefrontFilters = new Map();
 
 function invalidateFilterCache() {
-  const ownerId = getRequestContext('ownerId');
-  if (ownerId) {
-    const prefix = `${String(ownerId)}::`;
+  const tenantId = getRequestContext('tenantId');
+  if (tenantId) {
+    const prefix = `${String(tenantId)}::`;
     for (const key of storefrontFiltersCache.keys()) {
       if (key.startsWith(prefix)) storefrontFiltersCache.delete(key);
     }
@@ -563,7 +563,7 @@ class FilterService {
       !categoryKey &&
       !menuItemKey;
 
-    const tenantScope = String(getRequestContext('ownerId') || 'master');
+    const tenantScope = String(getRequestContext('tenantId') || 'master');
     const cacheKey = `${tenantScope}::${JSON.stringify({ categoryKey, menuItemKey, includeAllCategories })}`;
     const cached = storefrontFiltersCache.get(cacheKey);
     if (cached && Date.now() < cached.expiresAt) {

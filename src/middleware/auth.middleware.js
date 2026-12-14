@@ -1,4 +1,5 @@
 const jwt = require('jsonwebtoken');
+const mongoose = require('mongoose');
 const { JWT } = require('../config/constants');
 const User = require('../modules/user/user.model');
 const { setRequestContext, asyncLocalStorage } = require('../utils/context');
@@ -26,11 +27,22 @@ function decodeTokenFromRequest(req) {
  * Prevents cross-tenant token reuse (e.g., Owner 1 token accessing Owner 2, or tenant token hitting Master).
  */
 function validateTokenTenantBinding(req, decoded) {
-  const tokenOwnerId = decoded?.ownerId ? String(decoded.ownerId) : null;
-  const reqOwnerId = req.owner?._id ? String(req.owner._id) : null;
+  const tokenTenantId = decoded?.tenantId ? String(decoded.tenantId) : null;
+  const reqTenantId = req.tenant?._id ? String(req.tenant._id) : null;
 
-  if (reqOwnerId) {
-    if (!tokenOwnerId || tokenOwnerId !== reqOwnerId) {
+  if (req.isSuperAdminPreview) {
+    if (decoded?.role === 'super_admin' && !tokenTenantId) {
+      return { valid: true };
+    }
+    return {
+      valid: false,
+      statusCode: 403,
+      message: 'Access denied. Only Master Super Admin accounts can preview tenant portals.',
+    };
+  }
+
+  if (reqTenantId) {
+    if (!tokenTenantId || tokenTenantId !== reqTenantId) {
       return {
         valid: false,
         statusCode: 403,
@@ -41,7 +53,7 @@ function validateTokenTenantBinding(req, decoded) {
   }
 
   // On Master domain, reject tenant-scoped tokens
-  if (tokenOwnerId) {
+  if (tokenTenantId) {
     return {
       valid: false,
       statusCode: 403,
@@ -73,16 +85,29 @@ async function resolveUserFromHeader(req) {
     return { statusCode: tenantCheck.statusCode, message: tenantCheck.message, user: null, decoded };
   }
 
-  const user = await User.findById(decoded.id)
+  const userQueryModel = req.isSuperAdminPreview
+    ? (mongoose.connection.models?.User || User)
+    : User;
+
+  const user = await userQueryModel
+    .findById(decoded.id)
     .select('-auth.password')
     .lean();
   if (!user) {
     return { statusCode: 401, message: 'Invalid token. User not found.', user: null, decoded };
   }
-  if (req.owner?._id && user.ownerId && String(user.ownerId) !== String(req.owner._id)) {
+  if (req.isSuperAdminPreview && user.role !== 'super_admin') {
     return {
       statusCode: 403,
-      message: 'Access denied. User account does not belong to this website owner.',
+      message: 'Access denied. Tenant preview requires a Master Super Admin account.',
+      user: null,
+      decoded,
+    };
+  }
+  if (req.tenant?._id && !req.isSuperAdminPreview && user.tenantId && String(user.tenantId) !== String(req.tenant._id)) {
+    return {
+      statusCode: 403,
+      message: 'Access denied. User account does not belong to this tenant.',
       user: null,
       decoded,
     };

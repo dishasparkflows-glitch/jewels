@@ -330,7 +330,7 @@ class ProductService {
     if (!this._tenantCaches) {
       this._tenantCaches = new Map();
     }
-    const key = String(getRequestContext('ownerId') || 'master');
+    const key = String(getRequestContext('tenantId') || 'master');
     let entry = this._tenantCaches.get(key);
     if (!entry) {
       entry = { lastPricingRefreshAt: 0, certCache: null, vtoCache: null, pricingRefresh: null };

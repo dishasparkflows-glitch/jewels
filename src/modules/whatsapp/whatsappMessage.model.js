@@ -78,9 +78,9 @@ const messageErrorSchema = new mongoose.Schema(
 
 const whatsAppMessageSchema = new mongoose.Schema(
   {
-    ownerId: {
+    tenantId: {
       type: mongoose.Schema.Types.ObjectId,
-      ref: 'Owner',
+      ref: 'Tenant',
       default: null,
       index: true,
     },

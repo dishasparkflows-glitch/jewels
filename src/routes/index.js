@@ -59,7 +59,7 @@ const filterRoutes = require('../modules/filter/filter.routes');
 const otpRoutes = require('../modules/otp/otp.routes');
 const logisticsRoutes = require('../modules/logistics/logistics.routes');
 const returnRoutes = require('../modules/return/return.routes');
-const ownerRoutes = require('../modules/owner/owner.routes');
+const tenantRoutes = require('../modules/tenant/tenant.routes');
 const moduleRoutes = require('../modules/module/module.routes');
 const frontendRoutes = require('../modules/frontend/frontend.routes');
 const newsletterRoutes = require('../modules/newsletter/newsletter.routes');
@@ -69,10 +69,10 @@ const happyClientRoutes = require('../modules/happyClient/happyClient.routes');
 const tenantMiddleware = require('../middleware/tenant.middleware');
 const moduleAccessMiddleware = require('../middleware/moduleAccess.middleware');
 
-// Resolve website owner by incoming domain and bind isolated tenant MongoDB connection
+// Resolve tenant by incoming domain and bind isolated tenant MongoDB connection
 router.use(tenantMiddleware);
 
-// Enforce owner-level module access restrictions when active
+// Enforce tenant-level module access restrictions when active
 router.use(moduleAccessMiddleware);
 
 // Mount routes
@@ -134,7 +134,7 @@ router.use('/analytics', analyticsRoutes);
 router.use('/content-pages', contentPageRoutes);
 router.use('/stores', storeRoutes);
 router.use('/common', commonRoutes);
-router.use('/owners', ownerRoutes);
+router.use('/tenants', tenantRoutes);
 router.use('/modules', moduleRoutes);
 router.use('/frontends', frontendRoutes);
 router.use('/newsletter', newsletterRoutes);

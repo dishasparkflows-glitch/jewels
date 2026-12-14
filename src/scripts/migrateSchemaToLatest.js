@@ -644,7 +644,7 @@ const transformers = {
   },
 
   users: (doc) => {
-    if (doc.ownerId === undefined) doc.ownerId = null;
+    if (doc.tenantId === undefined) doc.tenantId = null;
   },
 
   instagram_posts: (doc) => {

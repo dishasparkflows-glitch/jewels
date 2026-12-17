@@ -66,6 +66,7 @@ const newsletterRoutes = require('../modules/newsletter/newsletter.routes');
 const seasonalEffectRoutes = require('../modules/seasonalEffect/seasonalEffect.routes');
 const featuredInRoutes = require('../modules/featuredIn/featuredIn.routes');
 const happyClientRoutes = require('../modules/happyClient/happyClient.routes');
+const invoiceRoutes = require('../modules/invoice/invoice.routes');
 const tenantMiddleware = require('../middleware/tenant.middleware');
 const moduleAccessMiddleware = require('../middleware/moduleAccess.middleware');
 
@@ -87,6 +88,7 @@ router.use('/ornate', ornateRoutes);
 router.use('/wishlist', wishlistRoutes);
 router.use('/cart', cartRoutes);
 router.use('/orders', orderRoutes);
+router.use('/invoices', invoiceRoutes);
 router.use('/payments', paymentRoutes);
 router.use('/logistics', logisticsRoutes);
 router.use('/returns', returnRoutes);

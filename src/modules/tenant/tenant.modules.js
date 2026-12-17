@@ -181,6 +181,13 @@ const SYSTEM_MODULES = [
     apiPrefixes: ['/orders', '/payments', '/logistics'],
   },
   {
+    id: 'invoices',
+    title: 'Invoices',
+    group: 'Sales & Orders',
+    path: '/invoices',
+    apiPrefixes: ['/invoices', '/orders/lookup'],
+  },
+  {
     id: 'returns',
     title: 'Returns',
     group: 'Sales & Orders',
@@ -490,6 +497,13 @@ const MODULE_DEPENDENCY_RULES = {
     { id: 'customers', model: 'Order -> User', reason: 'Links orders to Customer accounts' },
     { id: 'offers', model: 'Order -> Coupon', reason: 'Resolves applied Coupon offers on orders' },
     { id: 'jewelry-products', model: 'Order -> Product', reason: 'Displays ordered Product items' },
+  ],
+  invoices: [
+    { id: 'all-orders', model: 'Invoice -> Order', reason: 'Selects customer Orders via /orders/lookup for invoice creation' },
+    { id: 'customers', model: 'Invoice -> User', reason: 'Links invoices to Customer accounts' },
+    { id: 'jewelry-products', model: 'Invoice -> Product', reason: 'Loads Gold product price breakup for invoices' },
+    { id: 'silver-products', model: 'Invoice -> Product', reason: 'Loads Silver product MRP for invoices' },
+    { id: 'settings', model: 'Invoice -> Setting', reason: 'Prefills GST number and Bank details from Business Settings' },
   ],
   returns: [
     { id: 'all-orders', model: 'Return -> Order', reason: 'Links return requests to Orders' },

@@ -44,6 +44,12 @@ class OrderController {
     ApiResponse.success(res, result, 'Orders retrieved successfully');
   });
 
+  // ------------------------------- Admin: Order Lookup ----------------------------
+  getLookup = catchAsync(async (req, res) => {
+    const result = await orderService.getLookup(req.query);
+    ApiResponse.success(res, result, 'Order lookup retrieved successfully');
+  });
+
   // ------------------------------- Admin: Update Order Status ----------------------------
   updateOrderStatus = catchAsync(async (req, res) => {
     const updated = await orderService.updateOrderStatus(req.params.id, req.body, req.user);

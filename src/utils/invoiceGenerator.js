@@ -838,8 +838,473 @@ async function generateInvoicePDF(order, options = {}) {
   });
 }
 
+/**
+ * Generates an A4 Luxury PDF for a Custom Product Invoice:
+ * - Includes Seller GSTIN/PAN, Customer GSTIN/Addresses, Bank Details, and Terms & Conditions
+ * - Gold products render full Price Breakup (Metal, Center Diamond, Color Stone, Side Stones, Labour, Certificate, GST)
+ * - Silver / Ornate products render MRP only
+ */
+async function generateCustomInvoicePDF(invoice, options = {}) {
+  let setting = options.setting;
+  if (!setting) {
+    try {
+      const Setting = require('../modules/setting/setting.model');
+      setting = (await Setting.findOne({ 'meta.deletedAt': null }).lean()) || (await Setting.findOne().lean());
+    } catch (_) {
+      setting = null;
+    }
+  }
+
+  const logoUrl = setting?.logoImage?.url || setting?.mobileLogoImage?.url;
+  const items = Array.isArray(invoice.items) ? invoice.items : [];
+  const [logoBuffer, itemImageBuffers] = await Promise.all([
+    logoUrl ? fetchImageBuffer(logoUrl) : Promise.resolve(null),
+    Promise.all(
+      items.map((item) => (item?.imageUrl ? fetchImageBuffer(item.imageUrl) : Promise.resolve(null)))
+    ),
+  ]);
+
+  return new Promise((resolve, reject) => {
+    try {
+      const doc = new PDFDocument({
+        margins: { top: 30, bottom: 25, left: 36, right: 36 },
+        size: 'A4',
+        bufferPages: true,
+      });
+
+      const chunks = [];
+      doc.on('data', (chunk) => chunks.push(chunk));
+      doc.on('end', () => resolve(Buffer.concat(chunks)));
+      doc.on('error', (err) => reject(err));
+
+      const hasCustomFonts = setupFonts(doc);
+
+      const pageWidth = 595.28;
+      const pageHeight = 841.89;
+      const leftMargin = 36;
+      const rightMargin = pageWidth - 36;
+      const contentWidth = rightMargin - leftMargin;
+
+      const drawBackground = () => {
+        doc.rect(0, 0, pageWidth, pageHeight).fill('#FAF7F2');
+      };
+
+      const ensureSpace = (neededHeight) => {
+        if (y + neededHeight > pageHeight - 55) {
+          doc.addPage();
+          drawBackground();
+          y = 34;
+          return true;
+        }
+        return false;
+      };
+
+      drawBackground();
+      let y = 32;
+
+      const seller = invoice.seller || {};
+      const bDetails = setting?.businessDetails || {};
+      const rawBrandName = (seller.companyName || bDetails.companyName || 'Jewels').trim() || 'Jewels';
+      const brandName = rawBrandName.toUpperCase();
+
+      // ─── 1. Header: Logo, Seller GST/PAN, & Invoice Badge ───
+      if (logoBuffer) {
+        try {
+          doc.image(logoBuffer, leftMargin, y - 2, { fit: [120, 36] });
+        } catch (_) {
+          drawLotusEmblem(doc, leftMargin + 12, y + 14, '#8C6D46');
+          doc.font('Serif').fontSize(18).fillColor('#2B2015').text(brandName, leftMargin + 30, y + 4, { characterSpacing: 1.5 });
+        }
+      } else {
+        drawLotusEmblem(doc, leftMargin + 12, y + 14, '#8C6D46');
+        doc.font('Serif').fontSize(18).fillColor('#2B2015').text(brandName, leftMargin + 30, y + 4, { characterSpacing: 1.5 });
+      }
+
+      const typeLabelMap = {
+        tax_invoice: 'TAX INVOICE',
+        proforma: 'PROFORMA INVOICE',
+        retail_invoice: 'RETAIL INVOICE',
+      };
+      const badgeText = typeLabelMap[invoice.invoiceType] || 'TAX INVOICE';
+      const badgeW = 132;
+      const badgeX = rightMargin - badgeW;
+      doc.roundedRect(badgeX, y + 2, badgeW, 24, 7).fillAndStroke('#FDFBF8', '#B89F82');
+      doc.font('Serif-Bold').fontSize(9.5).fillColor('#2B2015').text(badgeText, badgeX, y + 8.5, {
+        width: badgeW,
+        align: 'center',
+        characterSpacing: 0.7,
+      });
+
+      y += 42;
+
+      // Seller Address + GSTIN + PAN strip
+      const sellerMetaParts = [];
+      if (seller.gstNumber) sellerMetaParts.push(`GSTIN: ${seller.gstNumber}`);
+      if (seller.panNumber) sellerMetaParts.push(`PAN: ${seller.panNumber}`);
+      if (seller.phone) sellerMetaParts.push(`Ph: ${seller.phone}`);
+      if (seller.email) sellerMetaParts.push(seller.email);
+
+      doc.font('Sans-Bold').fontSize(8.5).fillColor('#2B2015').text(rawBrandName, leftMargin, y);
+      if (seller.address) {
+        doc.font('Sans').fontSize(7.8).fillColor('#5C4E41').text(seller.address, leftMargin, y + 11, {
+          width: 300,
+        });
+      }
+      if (sellerMetaParts.length > 0) {
+        const metaStartY = seller.address ? y + 23 : y + 12;
+        doc.font('Sans-Bold').fontSize(7.8).fillColor('#6E5233').text(sellerMetaParts.join('  |  '), leftMargin, metaStartY, {
+          width: 325,
+        });
+      }
+
+      // Invoice Meta right column
+      const invDateStr = formatDate(invoice.invoiceDate || invoice.meta?.createdAt || new Date());
+      doc.font('Sans').fontSize(8).fillColor('#6B5E51').text('Invoice No.:', rightMargin - 205, y, { width: 85, align: 'right' });
+      doc.font('Sans-Bold').fontSize(8.5).fillColor('#2B2015').text(invoice.invoiceNumber || '', rightMargin - 115, y, { width: 115, align: 'right' });
+
+      doc.font('Sans').fontSize(8).fillColor('#6B5E51').text('Invoice Date:', rightMargin - 205, y + 13, { width: 85, align: 'right' });
+      doc.font('Sans-Bold').fontSize(8).fillColor('#2B2015').text(invDateStr, rightMargin - 115, y + 13, { width: 115, align: 'right' });
+
+      if (invoice.dueDate) {
+        doc.font('Sans').fontSize(8).fillColor('#6B5E51').text('Due Date:', rightMargin - 205, y + 26, { width: 85, align: 'right' });
+        doc.font('Sans-Bold').fontSize(8).fillColor('#2B2015').text(formatDate(invoice.dueDate), rightMargin - 115, y + 26, { width: 115, align: 'right' });
+      } else if (invoice.orderNumber) {
+        doc.font('Sans').fontSize(8).fillColor('#6B5E51').text('Order Ref.:', rightMargin - 205, y + 26, { width: 85, align: 'right' });
+        doc.font('Sans-Bold').fontSize(8).fillColor('#2B2015').text(invoice.orderNumber, rightMargin - 115, y + 26, { width: 115, align: 'right' });
+      }
+
+      y += 44;
+      doc.strokeColor('#DFD4C6').lineWidth(0.8).moveTo(leftMargin, y).lineTo(rightMargin, y).stroke();
+      y += 12;
+
+      // ─── 2. Customer / Billed To & Shipping Address Cards ───
+      const cust = invoice.customer || {};
+      const cardW = (contentWidth - 12) / 2;
+      const cardH = 74;
+
+      doc.roundedRect(leftMargin, y, cardW, cardH, 7).fillAndStroke('#FDFCF9', '#E8DFD3');
+      doc.font('Serif-Bold').fontSize(9.5).fillColor('#8C6D46').text('BILLED TO', leftMargin + 12, y + 9);
+      doc.font('Sans-Bold').fontSize(10).fillColor('#2B2015').text(cust.name || 'Customer', leftMargin + 12, y + 23, {
+        width: cardW - 24,
+        ellipsis: true,
+      });
+      const custContact = [cust.phone, cust.email].filter(Boolean).join('  |  ');
+      if (custContact) {
+        doc.font('Sans').fontSize(7.8).fillColor('#4A3E31').text(custContact, leftMargin + 12, y + 37, {
+          width: cardW - 24,
+          ellipsis: true,
+        });
+      }
+      if (cust.gstNumber) {
+        doc.font('Sans-Bold').fontSize(7.8).fillColor('#6E5233').text(`Customer GSTIN: ${cust.gstNumber}`, leftMargin + 12, y + 50, {
+          width: cardW - 24,
+          ellipsis: true,
+        });
+      } else if (cust.billingAddress) {
+        doc.font('Sans').fontSize(7.5).fillColor('#5C4E41').text(cust.billingAddress, leftMargin + 12, y + 50, {
+          width: cardW - 24,
+          height: 18,
+          ellipsis: true,
+        });
+      }
+
+      const rightCardX = leftMargin + cardW + 12;
+      doc.roundedRect(rightCardX, y, cardW, cardH, 7).fillAndStroke('#FDFCF9', '#E8DFD3');
+      doc.font('Serif-Bold').fontSize(9.5).fillColor('#8C6D46').text('BILLING / SHIPPING ADDRESS', rightCardX + 12, y + 9);
+      const billAddr = cust.billingAddress || 'Not specified';
+      const shipAddr = cust.shippingAddress && cust.shippingAddress !== cust.billingAddress ? cust.shippingAddress : '';
+      doc.font('Sans').fontSize(8).fillColor('#4A3E31').text(billAddr, rightCardX + 12, y + 24, {
+        width: cardW - 24,
+        height: shipAddr ? 22 : 42,
+        ellipsis: true,
+      });
+      if (shipAddr) {
+        doc.font('Sans').fontSize(7.5).fillColor('#6B5E51').text(`Ship to: ${shipAddr}`, rightCardX + 12, y + 49, {
+          width: cardW - 24,
+          height: 18,
+          ellipsis: true,
+        });
+      }
+
+      y += cardH + 16;
+
+      // ─── 3. Product Items Header ───
+      doc.font('Serif-Bold').fontSize(12.5).fillColor('#2B2015').text(
+        `Product Details (${items.length} ${items.length === 1 ? 'Item' : 'Items'})`,
+        leftMargin,
+        y
+      );
+      y += 18;
+
+      doc.roundedRect(leftMargin, y, contentWidth, 22, 4).fill('#EFE6DA');
+      doc.font('Sans-Bold').fontSize(8).fillColor('#3D2E1E').text('Product & Breakup / MRP', leftMargin + 10, y + 6.5);
+      doc.font('Sans-Bold').fontSize(8).fillColor('#3D2E1E').text('HSN', leftMargin + 275, y + 6.5, { width: 42, align: 'center' });
+      doc.font('Sans-Bold').fontSize(8).fillColor('#3D2E1E').text('Qty', leftMargin + 322, y + 6.5, { width: 32, align: 'center' });
+      doc.font('Sans-Bold').fontSize(8).fillColor('#3D2E1E').text('Rate / MRP', leftMargin + 358, y + 6.5, { width: 78, align: 'right' });
+      doc.font('Sans-Bold').fontSize(8).fillColor('#3D2E1E').text('Line Total', leftMargin + 440, y + 6.5, { width: 75, align: 'right' });
+      y += 28;
+
+      items.forEach((item, index) => {
+        const isGoldBreakup = item.productType === 'gold' && item.showPriceBreakup && item.priceBreakup;
+        const pb = item.priceBreakup || {};
+        const breakupLines = [];
+
+        if (isGoldBreakup) {
+          if (Number(pb.metalCost || 0) > 0 || Number(pb.metalWeight || 0) > 0) {
+            breakupLines.push([
+              `Metal (${Number(pb.metalWeight || 0)}g × ${formatCurrency(pb.metalRate || 0, hasCustomFonts)}/g)`,
+              formatCurrency(pb.metalCost || 0, hasCustomFonts),
+            ]);
+          }
+          if (Number(pb.centerDiamondCost || 0) > 0) {
+            breakupLines.push([
+              `Center Diamond (${Number(pb.centerDiamondWeight || 0)} ct)`,
+              formatCurrency(pb.centerDiamondCost, hasCustomFonts),
+            ]);
+          }
+          if (Number(pb.colorStoneCost || 0) > 0) {
+            breakupLines.push([
+              `Center Color Stone (${Number(pb.colorStoneWeight || 0)} ct)`,
+              formatCurrency(pb.colorStoneCost, hasCustomFonts),
+            ]);
+          }
+          if (Number(pb.sideDiamondCost || 0) > 0) {
+            breakupLines.push([
+              `Side Diamonds (${Number(pb.sideDiamondWeight || 0)} ct)`,
+              formatCurrency(pb.sideDiamondCost, hasCustomFonts),
+            ]);
+          }
+          if (Number(pb.sideColorStoneCost || 0) > 0) {
+            breakupLines.push([
+              `Side Color Stone (${Number(pb.sideColorStoneWeight || 0)} ct)`,
+              formatCurrency(pb.sideColorStoneCost, hasCustomFonts),
+            ]);
+          }
+          if (Number(pb.labourCharge || 0) > 0) {
+            breakupLines.push(['Making / Labour Charges', formatCurrency(pb.labourCharge, hasCustomFonts)]);
+          }
+          if (Number(pb.certificateCharge || 0) > 0) {
+            breakupLines.push(['Certificate Charge', formatCurrency(pb.certificateCharge, hasCustomFonts)]);
+          }
+          if (Number(pb.otherAmount || 0) > 0) {
+            breakupLines.push(['Other Charges', formatCurrency(pb.otherAmount, hasCustomFonts)]);
+          }
+          breakupLines.push([
+            `GST (${Number(pb.gstPercentage ?? item.gstPercentage ?? 3)}%)`,
+            formatCurrency(pb.gstAmount || 0, hasCustomFonts),
+          ]);
+        }
+
+        const estimatedHeight = isGoldBreakup ? 64 + breakupLines.length * 12 + 16 : 58;
+        ensureSpace(estimatedHeight);
+
+        const rowStartY = y;
+        const thumbSize = 42;
+        doc.roundedRect(leftMargin, y, thumbSize, thumbSize, 5).fillAndStroke('#FDFCF9', '#E8DFD3');
+        if (itemImageBuffers[index]) {
+          try {
+            doc.image(itemImageBuffers[index], leftMargin + 2, y + 2, {
+              fit: [thumbSize - 4, thumbSize - 4],
+              align: 'center',
+              valign: 'center',
+            });
+          } catch {
+            drawDiamondFallback(doc, leftMargin, y, thumbSize);
+          }
+        } else {
+          drawDiamondFallback(doc, leftMargin, y, thumbSize);
+        }
+
+        const textX = leftMargin + thumbSize + 10;
+        const typeTag = item.productType === 'silver' ? 'SILVER (MRP)' : item.productType.toUpperCase();
+        doc.font('Sans-Bold').fontSize(9.2).fillColor('#2B2015').text(item.title, textX, y, { width: 220 });
+        const titleH = doc.heightOfString(item.title, { width: 220 });
+        let curY = y + titleH + 2;
+
+        const subParts = [typeTag];
+        if (item.sku) subParts.push(`SKU: ${item.sku}`);
+        if (item.variantLabel) subParts.push(item.variantLabel);
+        if (item.size) subParts.push(`Size: ${item.size}`);
+        doc.font('Sans').fontSize(7.2).fillColor('#6B5E51').text(subParts.join('  •  '), textX, curY, { width: 220 });
+        curY += doc.heightOfString(subParts.join('  •  '), { width: 220 }) + 3;
+
+        // Right-side columns
+        const qty = Number(item.quantity || 1);
+        doc.font('Sans').fontSize(8.2).fillColor('#4A3E31').text(item.hsnCode || '7113', leftMargin + 275, rowStartY + 6, { width: 42, align: 'center' });
+        doc.font('Sans').fontSize(8.5).fillColor('#2B2015').text(String(qty), leftMargin + 322, rowStartY + 6, { width: 32, align: 'center' });
+
+        if (item.productType === 'silver') {
+          doc.font('Sans-Bold').fontSize(8.2).fillColor('#2B2015').text(
+            `MRP ${formatCurrency(item.mrp ?? item.unitPrice, hasCustomFonts)}`,
+            leftMargin + 358,
+            rowStartY + 6,
+            { width: 78, align: 'right' }
+          );
+        } else {
+          doc.font('Sans').fontSize(8.2).fillColor('#2B2015').text(
+            formatCurrency(item.unitPrice, hasCustomFonts),
+            leftMargin + 358,
+            rowStartY + 6,
+            { width: 78, align: 'right' }
+          );
+        }
+
+        doc.font('Sans-Bold').fontSize(9).fillColor('#2B2015').text(
+          formatCurrency(item.lineTotal, hasCustomFonts),
+          leftMargin + 440,
+          rowStartY + 6,
+          { width: 75, align: 'right' }
+        );
+
+        // Render Gold Price Breakup box or Silver MRP note
+        if (isGoldBreakup && breakupLines.length > 0) {
+          const boxW = contentWidth - (thumbSize + 10);
+          const boxH = breakupLines.length * 11.5 + 14;
+          curY = Math.max(curY + 2, rowStartY + thumbSize + 4);
+          doc.roundedRect(textX, curY, boxW, boxH, 5).fillAndStroke('#F9F5EE', '#E7DCCA');
+          doc.font('Sans-Bold').fontSize(7).fillColor('#8C6D46').text('GOLD PRICE BREAKUP (PER UNIT)', textX + 8, curY + 5);
+          let bY = curY + 15;
+          breakupLines.forEach(([label, val]) => {
+            doc.font('Sans').fontSize(7.2).fillColor('#4A3E31').text(label, textX + 8, bY, { width: boxW - 105 });
+            doc.font('Sans-Bold').fontSize(7.2).fillColor('#2B2015').text(val, textX + boxW - 95, bY, { width: 87, align: 'right' });
+            bY += 11.5;
+          });
+          curY += boxH + 6;
+        } else if (item.productType === 'silver') {
+          doc.font('Sans-Bold').fontSize(7.5).fillColor('#5C4E41').text(
+            `Silver MRP: ${formatCurrency(item.mrp ?? item.unitPrice, hasCustomFonts)}`,
+            textX,
+            curY
+          );
+          curY += 12;
+        }
+
+        y = Math.max(curY + 4, rowStartY + thumbSize + 10);
+        doc.strokeColor('#E8DFD3').lineWidth(0.5).moveTo(leftMargin, y).lineTo(rightMargin, y).stroke();
+        y += 10;
+      });
+
+      // ─── 4. Bank Details & Financial Summary ───
+      ensureSpace(155);
+      const bottomY = y + 4;
+      const bankW = 250;
+      const summaryW = 248;
+      const summaryX = rightMargin - summaryW;
+
+      // Left: Bank Details Box
+      const bank = invoice.bankDetails || {};
+      const bankRows = [
+        bank.accountHolderName ? ['A/C Holder', bank.accountHolderName] : null,
+        bank.bankName ? ['Bank Name', bank.bankName] : null,
+        bank.accountNumber ? ['Account No.', bank.accountNumber] : null,
+        bank.ifscCode ? ['IFSC Code', bank.ifscCode] : null,
+        bank.branchName ? ['Branch', bank.branchName] : null,
+      ].filter(Boolean);
+
+      const bankCardH = Math.max(76, 26 + bankRows.length * 13);
+      doc.roundedRect(leftMargin, bottomY, bankW, bankCardH, 7).fillAndStroke('#FDFCF9', '#E4D9CB');
+      doc.font('Serif-Bold').fontSize(9.5).fillColor('#8C6D46').text('BANK DETAILS FOR PAYMENT', leftMargin + 12, bottomY + 9);
+
+      if (bankRows.length === 0) {
+        doc.font('Sans').fontSize(8).fillColor('#6B5E51').text('Bank details not specified', leftMargin + 12, bottomY + 28);
+      } else {
+        let bkY = bottomY + 25;
+        bankRows.forEach(([k, v]) => {
+          doc.font('Sans').fontSize(7.8).fillColor('#6B5E51').text(`${k}:`, leftMargin + 12, bkY, { width: 70 });
+          doc.font('Sans-Bold').fontSize(7.8).fillColor('#2B2015').text(String(v), leftMargin + 84, bkY, {
+            width: bankW - 96,
+            ellipsis: true,
+          });
+          bkY += 13;
+        });
+      }
+
+      // Right: Summary Card
+      const p = invoice.pricing || {};
+      const summaryRows = [];
+      if (Number(p.goldTaxableSubtotal || 0) > 0) {
+        summaryRows.push({ label: 'Gold Taxable Subtotal', value: formatCurrency(p.goldTaxableSubtotal, hasCustomFonts) });
+      }
+      if (Number(p.silverMrpSubtotal || 0) > 0) {
+        summaryRows.push({ label: 'Silver Items (MRP)', value: formatCurrency(p.silverMrpSubtotal, hasCustomFonts) });
+      }
+      if (Number(p.diamondSubtotal || 0) > 0) {
+        summaryRows.push({ label: 'Diamond Subtotal', value: formatCurrency(p.diamondSubtotal, hasCustomFonts) });
+      }
+      if (summaryRows.length === 0) {
+        summaryRows.push({ label: 'Subtotal', value: formatCurrency(p.subtotal || 0, hasCustomFonts) });
+      }
+      if (Number(p.discount || 0) > 0) {
+        summaryRows.push({ label: 'Discount', value: `-${formatCurrency(p.discount, hasCustomFonts)}`, isGreen: true });
+      }
+      if (Number(p.gstTotal || 0) > 0) {
+        summaryRows.push({ label: 'Total GST', value: formatCurrency(p.gstTotal, hasCustomFonts) });
+      }
+      if (Number(p.shipping || 0) > 0) {
+        summaryRows.push({ label: 'Shipping & Handling', value: formatCurrency(p.shipping, hasCustomFonts) });
+      }
+
+      const totalBarH = 32;
+      const bodyH = summaryRows.length * 16 + 14;
+      const summaryCardH = bodyH + totalBarH;
+      doc.roundedRect(summaryX, bottomY, summaryW, summaryCardH, 7).fillAndStroke('#FDFCF9', '#E4D9CB');
+
+      let sY = bottomY + 10;
+      summaryRows.forEach((r) => {
+        doc.font('Sans').fontSize(8.2).fillColor(r.isGreen ? '#1E7E34' : '#4A3E31').text(r.label, summaryX + 12, sY);
+        doc.font('Sans-Bold').fontSize(8.2).fillColor(r.isGreen ? '#1E7E34' : '#2B2015').text(r.value, summaryX, sY, {
+          width: summaryW - 12,
+          align: 'right',
+        });
+        sY += 16;
+      });
+
+      const barY = bottomY + bodyH;
+      doc.save();
+      doc.roundedRect(summaryX, barY, summaryW, totalBarH, 7).fill('#826644');
+      doc.rect(summaryX, barY, summaryW, 7).fill('#826644');
+      doc.restore();
+
+      doc.font('Serif-Bold').fontSize(11).fillColor('#FFFFFF').text('Grand Total', summaryX + 12, barY + 9);
+      doc.font('Sans-Bold').fontSize(11.5).fillColor('#FFFFFF').text(
+        formatCurrency(p.grandTotal || 0, hasCustomFonts),
+        summaryX,
+        barY + 9,
+        { width: summaryW - 12, align: 'right' }
+      );
+
+      y = bottomY + Math.max(bankCardH, summaryCardH) + 18;
+
+      // ─── 5. Terms & Conditions + Authorized Signatory ───
+      if (invoice.termsAndConditions) {
+        const termsHeight = doc.heightOfString(invoice.termsAndConditions, { width: 345, lineGap: 1.5 });
+        ensureSpace(termsHeight + 35);
+        doc.font('Serif-Bold').fontSize(9.5).fillColor('#8C6D46').text('TERMS & CONDITIONS', leftMargin, y);
+        doc.font('Sans').fontSize(7.6).fillColor('#4A3E31').text(invoice.termsAndConditions, leftMargin, y + 14, {
+          width: 345,
+          lineGap: 1.5,
+        });
+        doc.font('Sans-Bold').fontSize(8.2).fillColor('#2B2015').text(`For ${rawBrandName}`, rightMargin - 150, y + 10, {
+          width: 150,
+          align: 'right',
+        });
+        doc.strokeColor('#C9B6A1').lineWidth(0.6).moveTo(rightMargin - 120, y + 48).lineTo(rightMargin, y + 48).stroke();
+        doc.font('Sans').fontSize(7.5).fillColor('#6B5E51').text('Authorized Signatory', rightMargin - 150, y + 52, {
+          width: 150,
+          align: 'right',
+        });
+      }
+
+      doc.end();
+    } catch (err) {
+      reject(err);
+    }
+  });
+}
+
 module.exports = {
   generateInvoicePDF,
+  generateCustomInvoicePDF,
   formatCurrency,
   formatDate,
 };

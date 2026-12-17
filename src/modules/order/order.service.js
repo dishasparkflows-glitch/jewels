@@ -554,6 +554,69 @@ class OrderService {
     return { items, pagination: getPaginationMeta(total, page, limit), statusCounts };
   }
 
+  // ------------------------------- Admin: Get Order Lookup for Invoices ----------------------------
+  async getLookup(queryParams = {}) {
+    if (queryParams.id) {
+      if (!mongoose.isValidObjectId(queryParams.id)) {
+        throw new ApiError(400, 'Invalid order ID');
+      }
+      const order = await Order.findOne({ _id: queryParams.id, 'meta.deletedAt': null })
+        .populate('userId', 'profile.firstName profile.lastName auth.email')
+        .populate(
+          'items.refId',
+          'basicInfo pricing specifications ornate colorImages variants productType isOrnate image images carat'
+        )
+        .lean();
+      if (!order) {
+        throw new ApiError(404, 'Order not found');
+      }
+      return order;
+    }
+
+    const limit = Math.min(Math.max(1, Number(queryParams.limit) || 50), 100);
+    const page = Math.max(1, Number(queryParams.page) || 1);
+    const skip = (page - 1) * limit;
+    const filter = buildAdminOrderFilters(queryParams);
+    if (!queryParams.status && !queryParams.orderStatus && queryParams.includeCancelled !== 'true') {
+      filter.orderStatus = { $ne: 'cancelled' };
+    }
+
+    const [orders, total] = await Promise.all([
+      Order.find(filter)
+        .sort({ 'meta.createdAt': -1, _id: -1 })
+        .skip(skip)
+        .limit(limit)
+        .select('_id orderNumber orderStatus userId customer shippingAddress pricing items payment orderTimeline meta.createdAt')
+        .populate('userId', 'profile.firstName profile.lastName auth.email')
+        .populate(
+          'items.refId',
+          'basicInfo pricing specifications ornate colorImages variants productType isOrnate image images carat'
+        )
+        .lean(),
+      Order.countDocuments(filter),
+    ]);
+
+    const items = orders.map((ord) => {
+      const custName = (
+        ord.shippingAddress?.fullName ||
+        [ord.customer?.firstName, ord.customer?.lastName].filter(Boolean).join(' ').trim() ||
+        [ord.shippingAddress?.firstName, ord.shippingAddress?.lastName].filter(Boolean).join(' ').trim() ||
+        [ord.userId?.profile?.firstName, ord.userId?.profile?.lastName].filter(Boolean).join(' ').trim() ||
+        'Customer'
+      ).trim();
+
+      return {
+        ...ord,
+        customerName: custName,
+        customerPhone: ord.customer?.phone || ord.shippingAddress?.phone || '',
+        customerEmail: ord.customer?.email || ord.shippingAddress?.email || ord.userId?.auth?.email || '',
+        itemsCount: Array.isArray(ord.items) ? ord.items.length : 0,
+      };
+    });
+
+    return { items, pagination: getPaginationMeta(total, page, limit) };
+  }
+
   // ------------------------------- get all orders ----------------------------
   async getAllOrders(queryParams = {}) {
     const { page, limit, skip } = getPagination(queryParams);

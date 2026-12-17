@@ -10,6 +10,14 @@ router.post('/', optionalAuth, orderController.createOrder);
 // User orders list (protected)
 router.get('/my-orders', authenticate, orderController.getMyOrders);
 
+// Admin order lookup (for invoice creation & pickers)
+router.get(
+  '/lookup',
+  authenticate,
+  authorize(ROLES.ADMIN, ROLES.SUPER_ADMIN),
+  orderController.getLookup
+);
+
 // Order lookup by order number (e.g. tracking page / order confirmation, supports numbers with slashes like RJ/ORD-0002)
 router.get('/lookup/:orderNumber(*)', optionalAuth, orderController.getOrderByNumber);
 

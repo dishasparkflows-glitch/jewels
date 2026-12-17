@@ -8,7 +8,7 @@ const { enqueueWhatsAppNotification, WHATSAPP_JOB_NAMES } = require('../../queue
 class LogisticsController {
   // ------------------------------- get public config ----------------------------
   getConfig = catchAsync(async (req, res) => {
-    const config = logisticsService.getPublicConfig();
+    const config = await logisticsService.getPublicConfig();
     return ApiResponse.success(res, config, 'Logistics configuration retrieved');
   });
 
@@ -48,8 +48,8 @@ class LogisticsController {
 
   // ------------------------------- handle carrier webhook ----------------------------
   handleWebhook = catchAsync(async (req, res) => {
-    const { SHIPROCKET } = require('../../config/constants');
-    const webhookToken = SHIPROCKET?.WEBHOOK_TOKEN;
+    const { getTenantShiprocketConfig } = require('../../utils/tenantCredentials');
+    const { webhookToken } = await getTenantShiprocketConfig();
     const incomingToken =
       req.headers['x-api-key'] ||
       req.headers['authorization']?.replace(/^Bearer\s+/i, '');
@@ -139,6 +139,7 @@ class LogisticsController {
     const { orderId } = req.params;
     const { provider } = req.query;
     const rates = await logisticsService.getCourierRatesForOrder(orderId, provider);
+    res.set('Cache-Control', 'no-store');
     return ApiResponse.success(res, rates, 'Courier rates retrieved successfully');
   });
 

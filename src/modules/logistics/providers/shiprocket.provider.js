@@ -2,23 +2,30 @@ const BaseLogisticsProvider = require('./base.logistics.provider');
 const productGroupService = require('../../productGroup/productGroup.service');
 const ApiError = require('../../../utils/ApiError');
 const { shiprocketRequest } = require('./shiprocketToken.service');
-const {
-  SHIPROCKET,
-} = require('../../../config/constants');
+const { getTenantShiprocketConfig } = require('../../../utils/tenantCredentials');
+const { getActiveCompanyName } = require('../../../utils/brand');
+const { SHIPROCKET_API } = require('../../../config/constants');
 
-const WAREHOUSE_PINCODE = SHIPROCKET?.PICKUP_PINCODE;
-const PICKUP_LOCATION = SHIPROCKET?.PICKUP_LOCATION;
+const {
+  COURIER_SERVICEABILITY,
+  CREATE_ORDER_ADHOC,
+  ASSIGN_AWB,
+  GENERATE_LABEL,
+  GENERATE_PICKUP,
+  GENERATE_MANIFEST,
+  TRACK_AWB,
+  CANCEL_SHIPMENT_AWBS,
+  CREATE_RETURN_ORDER,
+} = SHIPROCKET_API.ENDPOINTS;
 
 class ShiprocketLogisticsProvider extends BaseLogisticsProvider {
   constructor() {
     super('shiprocket', 'Shiprocket');
   }
 
-  isConfigured() {
-    return Boolean(
-      (SHIPROCKET?.EMAIL && SHIPROCKET?.PASSWORD) ||
-      String(SHIPROCKET?.MOCK_MODE).toLowerCase() === 'true'
-    );
+  async isConfigured() {
+    const sr = await getTenantShiprocketConfig();
+    return Boolean((sr.email && sr.password) || sr.mockMode);
   }
 
   // ------------------------------- check serviceability ----------------------------
@@ -31,7 +38,8 @@ class ShiprocketLogisticsProvider extends BaseLogisticsProvider {
     cod = 0,
     declaredValue = 5000,
   }) {
-    const finalPickup = pickupPincode || pickupPostcode || WAREHOUSE_PINCODE;
+    const sr = await getTenantShiprocketConfig();
+    const finalPickup = pickupPincode || pickupPostcode || sr.pickupPincode;
     const finalDelivery = deliveryPincode || deliveryPostcode;
 
     if (!finalDelivery) {
@@ -47,8 +55,12 @@ class ShiprocketLogisticsProvider extends BaseLogisticsProvider {
         declared_value: Number(declaredValue) || 5000,
       };
 
-      const response = await shiprocketRequest('GET', '/courier/serviceability/', null, params);
+      const response = await shiprocketRequest('GET', COURIER_SERVICEABILITY, null, params);
       const rawCouriers = response?.data?.available_courier_companies || [];
+      const srStatus = Number(response?.status || response?.status_code || 200);
+      const warning = srStatus >= 400
+        ? (response?.message || `Shiprocket returned status ${srStatus} for pincode ${finalDelivery}`)
+        : '';
 
       const availableCouriers = rawCouriers.map((c) => ({
         courierId: c.courier_company_id,
@@ -67,8 +79,12 @@ class ShiprocketLogisticsProvider extends BaseLogisticsProvider {
         pickupPincode: finalPickup,
         deliveryPincode: finalDelivery,
         availableCouriers,
+        ...(warning ? { warning } : {}),
       };
     } catch (error) {
+      if (error instanceof ApiError) {
+        throw error;
+      }
       console.error('[Shiprocket Serviceability Error]:', error.response?.data || error.message);
       throw new ApiError(500, `Shiprocket Serviceability check failed: ${error.response?.data?.message || error.message}`);
     }
@@ -84,9 +100,10 @@ class ShiprocketLogisticsProvider extends BaseLogisticsProvider {
 
     const isCod = order.payment?.method === 'cod';
     const totalValue = order.pricing?.total || 5000;
+    const sr = await getTenantShiprocketConfig();
 
     return this.checkServiceability({
-      pickupPincode: WAREHOUSE_PINCODE,
+      pickupPincode: sr.pickupPincode,
       deliveryPincode,
       weight: 0.5,
       cod: isCod ? 1 : 0,
@@ -126,7 +143,8 @@ class ShiprocketLogisticsProvider extends BaseLogisticsProvider {
         hsn: 7113,
       }));
 
-      const pickupLocation = options.pickupLocation || PICKUP_LOCATION;
+      const sr = await getTenantShiprocketConfig();
+      const pickupLocation = options.pickupLocation || sr.pickupLocation;
       const length = options.length || 10;
       const breadth = options.breadth || 10;
       const height = options.height || 10;
@@ -172,7 +190,7 @@ class ShiprocketLogisticsProvider extends BaseLogisticsProvider {
       };
 
       // 1. Create Order in Shiprocket
-      const createRes = await shiprocketRequest('POST', '/orders/create/adhoc', shiprocketOrderData);
+      const createRes = await shiprocketRequest('POST', CREATE_ORDER_ADHOC, shiprocketOrderData);
       const srOrderId = String(createRes.order_id);
       const srShipmentId = String(createRes.shipment_id);
 
@@ -191,7 +209,7 @@ class ShiprocketLogisticsProvider extends BaseLogisticsProvider {
       let awbCode = '';
       let courierName = '';
       try {
-        const awbRes = await shiprocketRequest('POST', '/courier/assign/awb', assignAwbPayload);
+        const awbRes = await shiprocketRequest('POST', ASSIGN_AWB, assignAwbPayload);
         awbCode = awbRes?.response?.data?.awb_code || awbRes?.awb_code || '';
         courierName = awbRes?.response?.data?.courier_name || awbRes?.courier_name || 'Assigned Courier';
       } catch (awbErr) {
@@ -202,7 +220,7 @@ class ShiprocketLogisticsProvider extends BaseLogisticsProvider {
       let labelUrl = '';
       if (awbCode) {
         try {
-          const labelRes = await shiprocketRequest('POST', '/courier/generate/label', {
+          const labelRes = await shiprocketRequest('POST', GENERATE_LABEL, {
             shipment_id: [srShipmentId],
           });
           labelUrl = labelRes?.label_url || '';
@@ -211,7 +229,7 @@ class ShiprocketLogisticsProvider extends BaseLogisticsProvider {
         }
 
         try {
-          await shiprocketRequest('POST', '/courier/generate/pickup', {
+          await shiprocketRequest('POST', GENERATE_PICKUP, {
             shipment_id: [srShipmentId],
           });
         } catch (pickupErr) {
@@ -264,7 +282,7 @@ class ShiprocketLogisticsProvider extends BaseLogisticsProvider {
     const payload = { shipment_id: shipmentId };
     if (courierId) payload.courier_id = courierId;
 
-    const awbRes = await shiprocketRequest('POST', '/courier/assign/awb', payload);
+    const awbRes = await shiprocketRequest('POST', ASSIGN_AWB, payload);
     const awbCode = awbRes?.response?.data?.awb_code || awbRes?.awb_code || '';
     const courierName = awbRes?.response?.data?.courier_name || awbRes?.courier_name || '';
 
@@ -282,7 +300,7 @@ class ShiprocketLogisticsProvider extends BaseLogisticsProvider {
     const shipmentId = order.shiprocketInfo?.shiprocketShipmentId;
     if (!shipmentId) throw new ApiError(400, 'Order does not have a Shiprocket shipment');
 
-    const response = await shiprocketRequest('POST', '/courier/generate/label', {
+    const response = await shiprocketRequest('POST', GENERATE_LABEL, {
       shipment_id: [shipmentId],
     });
 
@@ -300,7 +318,7 @@ class ShiprocketLogisticsProvider extends BaseLogisticsProvider {
     const shipmentId = order.shiprocketInfo?.shiprocketShipmentId;
     if (!shipmentId) throw new ApiError(400, 'Order does not have a Shiprocket shipment');
 
-    const response = await shiprocketRequest('POST', '/manifests/generate', {
+    const response = await shiprocketRequest('POST', GENERATE_MANIFEST, {
       shipment_id: [shipmentId],
     });
 
@@ -318,7 +336,7 @@ class ShiprocketLogisticsProvider extends BaseLogisticsProvider {
     if (!awbCode) throw new ApiError(400, 'AWB code is required');
 
     try {
-      const response = await shiprocketRequest('GET', `/courier/track/awb/${awbCode}`);
+      const response = await shiprocketRequest('GET', `${TRACK_AWB}/${awbCode}`);
       const trackData = response?.tracking_data || {};
       const trackHeader = trackData?.track_status || 0;
       const shipmentTrack = trackData?.shipment_track?.[0] || {};
@@ -371,7 +389,7 @@ class ShiprocketLogisticsProvider extends BaseLogisticsProvider {
     const awb = order.shiprocketInfo?.awbCode;
     if (!awb) throw new ApiError(400, 'Order does not have an active AWB');
 
-    await shiprocketRequest('POST', '/orders/cancel/shipment/awbs', {
+    await shiprocketRequest('POST', CANCEL_SHIPMENT_AWBS, {
       awbs: [awb],
     }).catch((e) => {
       console.warn('[Shiprocket] Cancel API warning:', e.message);
@@ -399,8 +417,10 @@ class ShiprocketLogisticsProvider extends BaseLogisticsProvider {
       const firstName = nameParts[0] || 'Customer';
       const lastName = nameParts.slice(1).join(' ') || '';
 
-      const { getActiveCompanyName } = require('../../../utils/brand');
-      const brandName = await getActiveCompanyName();
+      const [brandName, sr] = await Promise.all([
+        getActiveCompanyName(),
+        getTenantShiprocketConfig(),
+      ]);
 
       const returnPayload = {
         order_id: `${returnDoc.returnNumber}_${Date.now()}`,
@@ -420,7 +440,7 @@ class ShiprocketLogisticsProvider extends BaseLogisticsProvider {
         shipping_city: 'Gandhinagar',
         shipping_state: 'Gujarat',
         shipping_country: 'India',
-        shipping_pincode: WAREHOUSE_PINCODE,
+        shipping_pincode: sr.pickupPincode,
         shipping_phone: '9825032534',
         order_items: (returnDoc.items || []).map((it) => ({
           name: it.title || 'Return Jewellery Piece',
@@ -435,7 +455,7 @@ class ShiprocketLogisticsProvider extends BaseLogisticsProvider {
         weight: 0.5,
       };
 
-      const res = await shiprocketRequest('POST', '/orders/create/return', returnPayload);
+      const res = await shiprocketRequest('POST', CREATE_RETURN_ORDER, returnPayload);
       const srOrderId = String(res.order_id);
       const srShipmentId = String(res.shipment_id);
 
@@ -443,7 +463,7 @@ class ShiprocketLogisticsProvider extends BaseLogisticsProvider {
       let awbCode = '';
       let courierName = '';
       try {
-        const awbRes = await shiprocketRequest('POST', '/courier/assign/awb', { shipment_id: srShipmentId });
+        const awbRes = await shiprocketRequest('POST', ASSIGN_AWB, { shipment_id: srShipmentId });
         awbCode = awbRes?.response?.data?.awb_code || awbRes?.awb_code || '';
         courierName = awbRes?.response?.data?.courier_name || 'Reverse Courier';
       } catch (e) {
@@ -488,7 +508,7 @@ class ShiprocketLogisticsProvider extends BaseLogisticsProvider {
     const shipmentId = returnDoc.shiprocketReturnInfo?.shiprocketShipmentId;
     if (!shipmentId) throw new ApiError(400, 'Return does not have a shipment ID');
 
-    const response = await shiprocketRequest('POST', '/courier/generate/label', {
+    const response = await shiprocketRequest('POST', GENERATE_LABEL, {
       shipment_id: [shipmentId],
     });
 

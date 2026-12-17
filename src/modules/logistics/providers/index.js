@@ -35,8 +35,12 @@ const getProvider = (name) => {
 const getAllProviders = () => Object.values(providers);
 
 // ------------------------------- get active providers ----------------------------
-const getActiveProviders = () =>
-  Object.values(providers).filter((p) => p.isConfigured());
+const getActiveProviders = async () => {
+  const results = await Promise.all(
+    Object.values(providers).map(async (p) => ((await p.isConfigured()) ? p : null))
+  );
+  return results.filter(Boolean);
+};
 
 // ------------------------------- register custom provider ----------------------------
 const registerProvider = (providerInstance) => {

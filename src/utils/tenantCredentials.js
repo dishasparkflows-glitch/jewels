@@ -39,7 +39,7 @@ async function loadTenantCredentials() {
   let doc = null;
   try {
     doc = await Setting.findOne({ 'meta.deletedAt': null })
-      .select('paymentProvider integrations')
+      .select('thirdPartyConfig integrations')
       .lean();
   } catch {
     doc = null;
@@ -54,9 +54,16 @@ async function loadTenantCredentials() {
   const or = integrations.ornate || {};
   const g4 = integrations.ga4 || {};
   const ipi = integrations.ipinfo || {};
+  const sr = integrations.shiprocket || {};
+
+  const tpc = doc?.thirdPartyConfig || {};
 
   const data = {
-    paymentProvider: cleanStr(doc?.paymentProvider) || '',
+    thirdPartyConfig: {
+      paymentProvider: cleanStr(tpc.paymentProvider) || 'razorpay',
+      logisticsProvider: cleanStr(tpc.logisticsProvider) || 'shiprocket',
+      smsProvider: cleanStr(tpc.smsProvider) || 'netsms',
+    },
     cloudflareR2: {
       accountId: decryptField(r2.accountId),
       accessKeyId: decryptField(r2.accessKeyId),
@@ -111,6 +118,14 @@ async function loadTenantCredentials() {
     ipinfo: {
       token: decryptField(ipi.token),
     },
+    shiprocket: {
+      email: decryptField(sr.email),
+      password: decryptField(sr.password),
+      pickupLocation: decryptField(sr.pickupLocation),
+      pickupPincode: decryptField(sr.pickupPincode),
+      mockMode: decryptField(sr.mockMode),
+      webhookToken: decryptField(sr.webhookToken),
+    },
   };
 
   credentialsCache.set(cacheKey, {
@@ -156,7 +171,7 @@ async function getTenantPaymentConfig() {
   const tCc = tenant.payment.ccavenue;
 
   return {
-    activeProvider: tenant.paymentProvider || 'razorpay',
+    activeProvider: tenant.thirdPartyConfig.paymentProvider,
     razorpay: {
       keyId: tRp.keyId,
       keySecret: tRp.keySecret,
@@ -248,6 +263,43 @@ async function getTenantIpInfoConfig() {
   };
 }
 
+/**
+ * Resolves effective Shiprocket Logistics credentials & settings from the active tenant's Setting table.
+ */
+async function getTenantShiprocketConfig() {
+  const tenant = await loadTenantCredentials();
+  const sr = tenant.shiprocket || {};
+  return {
+    email: sr.email,
+    password: sr.password,
+    pickupLocation: sr.pickupLocation || 'Home',
+    pickupPincode: sr.pickupPincode || '395010',
+    mockMode: String(sr.mockMode || '').toLowerCase() === 'true',
+    webhookToken: sr.webhookToken,
+  };
+}
+
+/**
+ * Resolves effective Logistics Provider configuration from the active tenant's Setting table.
+ */
+async function getTenantLogisticsConfig() {
+  const tenant = await loadTenantCredentials();
+  return {
+    activeProvider: tenant.thirdPartyConfig.logisticsProvider,
+    shiprocket: await getTenantShiprocketConfig(),
+  };
+}
+
+/**
+ * Resolves effective SMS Provider configuration from the active tenant's Setting table.
+ */
+async function getTenantSmsConfig() {
+  const tenant = await loadTenantCredentials();
+  return {
+    activeProvider: tenant.thirdPartyConfig.smsProvider,
+  };
+}
+
 module.exports = {
   invalidateTenantCredentialsCache,
   loadTenantCredentials,
@@ -258,4 +310,7 @@ module.exports = {
   getTenantOrnateConfig,
   getTenantGa4Config,
   getTenantIpInfoConfig,
+  getTenantShiprocketConfig,
+  getTenantLogisticsConfig,
+  getTenantSmsConfig,
 };

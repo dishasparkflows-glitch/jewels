@@ -1,5 +1,6 @@
 const NetSmsProvider = require('./providers/netsms.provider');
 const { SMS_PROVIDER, NETSMS } = require('../../config/constants');
+const { getTenantSmsConfig } = require('../../utils/tenantCredentials');
 
 const providers = {
   netsms: NetSmsProvider,
@@ -13,8 +14,9 @@ const applyVariables = (template, variables) =>
 
 class SmsService {
   // ------------------------------- get sms provider ----------------------------
-  getProvider() {
-    const providerName = (SMS_PROVIDER || 'netsms').trim().toLowerCase();
+  async getProvider() {
+    const { activeProvider } = await getTenantSmsConfig();
+    const providerName = (activeProvider || SMS_PROVIDER || 'netsms').trim().toLowerCase();
     const Provider = providers[providerName];
     if (!Provider) throw new Error('SMS provider "' + providerName + '" is not registered');
     return new Provider();
@@ -25,7 +27,8 @@ class SmsService {
     if (!to || !message || !templateId) {
       return { skipped: true, reason: 'Recipient, approved template, and message are required' };
     }
-    return this.getProvider().send({ to, message, templateId, countryCode, variables });
+    const provider = await this.getProvider();
+    return provider.send({ to, message, templateId, countryCode, variables });
   }
 
   // ------------------------------- send signup confirmation sms ----------------------------

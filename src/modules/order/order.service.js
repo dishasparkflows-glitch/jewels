@@ -510,6 +510,7 @@ class OrderService {
       processing: 0,
       delivered: 0,
       cancelled: 0,
+      return_requested: 0,
       returned: 0,
     };
     for (const row of statusAgg) {
@@ -521,6 +522,7 @@ class OrderService {
         statusCounts.processing += cnt;
       } else if (st === 'delivered') statusCounts.delivered += cnt;
       else if (st === 'cancelled') statusCounts.cancelled += cnt;
+      else if (st === 'return_requested') statusCounts.return_requested += cnt;
       else if (st === 'returned') statusCounts.returned += cnt;
     }
 
@@ -653,6 +655,7 @@ class OrderService {
       shipped: 0,
       delivered: 0,
       cancelled: 0,
+      return_requested: 0,
       returned: 0,
     };
     (statusAgg || []).forEach((item) => {
@@ -664,6 +667,7 @@ class OrderService {
       else if (st === 'shipped' || st === 'out_for_delivery') counts.shipped += count;
       else if (st === 'delivered') counts.delivered += count;
       else if (st === 'cancelled') counts.cancelled += count;
+      else if (st === 'return_requested') counts.return_requested += count;
       else if (st === 'returned') counts.returned += count;
     });
     counts.all = counts.total;

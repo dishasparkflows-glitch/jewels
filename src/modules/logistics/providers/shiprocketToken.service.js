@@ -1,24 +1,24 @@
 const axios = require('axios');
 const crypto = require('crypto');
 const IntegrationToken = require('../../whatsapp/integrationToken.model');
+const ApiError = require('../../../utils/ApiError');
 const { encryptToken, decryptToken } = require('../../../utils/encryption');
-
-const {
-  SHIPROCKET,
-} = require('../../../config/constants');
+const { getTenantShiprocketConfig } = require('../../../utils/tenantCredentials');
+const { getRequestContext } = require('../../../utils/context');
+const { SHIPROCKET_API } = require('../../../config/constants');
 
 const PROVIDER = 'shiprocket';
-const ACCOUNT_KEY = 'default';
 const LOCK_DURATION_MS = 30000; // 30s lock duration
-const BASE_URL = 'https://apiv2.shiprocket.in/v1/external';
+const BASE_URL = SHIPROCKET_API.BASE_URL;
 
-let inProcessRefreshPromise = null;
+const inProcessRefreshPromises = new Map();
 
 /**
- * Checks if mock mode should be used
+ * Checks if mock mode should be used for the active tenant
  */
-const isMockMode = () => {
-  return String(SHIPROCKET?.MOCK_MODE).toLowerCase() === 'true';
+const isMockMode = async () => {
+  const cfg = await getTenantShiprocketConfig();
+  return Boolean(cfg.mockMode);
 };
 
 /**
@@ -31,23 +31,26 @@ const generateMockToken = () => {
 /**
  * Authenticates with Shiprocket API v2 to acquire a new JWT token
  */
-const fetchNewTokenFromShiprocket = async () => {
-  const email = SHIPROCKET?.EMAIL;
-  const password = SHIPROCKET?.PASSWORD;
+const fetchNewTokenFromShiprocket = async (cfgOverride = null) => {
+  const cfg = cfgOverride || (await getTenantShiprocketConfig());
+  const email = cfg?.email;
+  const password = cfg?.password;
+  const mockMode = Boolean(cfg?.mockMode);
 
-  if (isMockMode() || !email || !password) {
-    if (!isMockMode()) {
-      console.warn('[Shiprocket] Credentials not configured. Falling back to mock token.');
-    }
+  if (mockMode) {
     return {
       token: generateMockToken(),
       expiresIn: 864000, // 10 days in seconds
     };
   }
 
+  if (!email || !password) {
+    throw new ApiError(400, 'Shiprocket credentials are not configured in Setting for this tenant.');
+  }
+
   try {
     const response = await axios.post(
-      `${BASE_URL}/auth/login`,
+      `${BASE_URL}${SHIPROCKET_API.ENDPOINTS.AUTH_LOGIN}`,
       { email, password },
       {
         headers: { 'Content-Type': 'application/json' },
@@ -65,10 +68,6 @@ const fetchNewTokenFromShiprocket = async () => {
     return { token, expiresIn };
   } catch (error) {
     console.error('[Shiprocket Auth Error]:', error.response?.data || error.message);
-    if (isMockMode()) {
-      console.warn('[Shiprocket] Auth failed in mock mode. Returning mock token.');
-      return { token: generateMockToken(), expiresIn: 864000 };
-    }
     throw new Error(`Shiprocket Authentication Failed: ${error.response?.data?.message || error.message}`);
   }
 };
@@ -81,12 +80,15 @@ const fetchNewTokenFromShiprocket = async () => {
  * 4. AES-256 Decryption
  */
 const getValidShiprocketToken = async () => {
+  const cfg = await getTenantShiprocketConfig();
+  const accountKey = String(cfg.email || 'default').toLowerCase();
+  const tenantKey = `${getRequestContext('tenantId') || 'master'}::${accountKey}`;
   const now = new Date();
 
   // 1. Check existing unexpired token in DB
   const existingTokenDoc = await IntegrationToken.findOne({
     provider: PROVIDER,
-    accountKey: ACCOUNT_KEY,
+    accountKey,
   }).lean();
 
   if (
@@ -104,13 +106,13 @@ const getValidShiprocketToken = async () => {
     }
   }
 
-  // 2. In-Process Mutex: If another request in this process is refreshing, join its promise
-  if (inProcessRefreshPromise) {
-    return inProcessRefreshPromise;
+  // 2. In-Process Mutex: If another request for this tenant is refreshing, join its promise
+  if (inProcessRefreshPromises.has(tenantKey)) {
+    return inProcessRefreshPromises.get(tenantKey);
   }
 
   // 3. Create In-Process Promise and acquire distributed lock
-  inProcessRefreshPromise = (async () => {
+  const refreshPromise = (async () => {
     const lockOwner = crypto.randomUUID();
     const lockUntil = new Date(Date.now() + LOCK_DURATION_MS);
 
@@ -119,7 +121,7 @@ const getValidShiprocketToken = async () => {
       const acquired = await IntegrationToken.findOneAndUpdate(
         {
           provider: PROVIDER,
-          accountKey: ACCOUNT_KEY,
+          accountKey,
           $or: [
             { refreshLockUntil: null },
             { refreshLockUntil: { $lte: now } },
@@ -137,7 +139,7 @@ const getValidShiprocketToken = async () => {
       // If lock was not acquired by us, wait briefly and fetch the token refreshed by leader
       if (acquired && acquired.refreshLockOwner !== lockOwner) {
         await new Promise((r) => setTimeout(r, 2000));
-        const refreshed = await IntegrationToken.findOne({ provider: PROVIDER, accountKey: ACCOUNT_KEY }).lean();
+        const refreshed = await IntegrationToken.findOne({ provider: PROVIDER, accountKey }).lean();
         if (refreshed?.accessTokenEncrypted) {
           const dec = decryptToken(refreshed.accessTokenEncrypted);
           if (dec) return dec;
@@ -145,7 +147,7 @@ const getValidShiprocketToken = async () => {
       }
 
       // Leader performs login
-      const { token, expiresIn } = await fetchNewTokenFromShiprocket();
+      const { token, expiresIn } = await fetchNewTokenFromShiprocket(cfg);
 
       const encrypted = encryptToken(token);
       const issuedAt = new Date();
@@ -153,7 +155,7 @@ const getValidShiprocketToken = async () => {
       const refreshAfter = new Date(expiresAt.getTime() - 24 * 60 * 60 * 1000); // 24h prior
 
       await IntegrationToken.findOneAndUpdate(
-        { provider: PROVIDER, accountKey: ACCOUNT_KEY },
+        { provider: PROVIDER, accountKey },
         {
           $set: {
             accessTokenEncrypted: encrypted,
@@ -173,24 +175,25 @@ const getValidShiprocketToken = async () => {
     } catch (err) {
       // Clear lock on failure
       await IntegrationToken.updateOne(
-        { provider: PROVIDER, accountKey: ACCOUNT_KEY, refreshLockOwner: lockOwner },
+        { provider: PROVIDER, accountKey, refreshLockOwner: lockOwner },
         { $set: { refreshLockUntil: null, refreshLockOwner: null } }
       ).catch(() => {});
       throw err;
     } finally {
-      inProcessRefreshPromise = null;
+      inProcessRefreshPromises.delete(tenantKey);
     }
   })();
 
-  return inProcessRefreshPromise;
+  inProcessRefreshPromises.set(tenantKey, refreshPromise);
+  return refreshPromise;
 };
 
 /**
- * Invalidates the currently cached token in DB to trigger fresh login
+ * Invalidates cached Shiprocket tokens in DB to trigger fresh login
  */
 const invalidateShiprocketToken = async () => {
-  await IntegrationToken.updateOne(
-    { provider: PROVIDER, accountKey: ACCOUNT_KEY },
+  await IntegrationToken.updateMany(
+    { provider: PROVIDER },
     { $set: { expiresAt: new Date(0), refreshAfter: new Date(0) } }
   ).catch(() => {});
 };

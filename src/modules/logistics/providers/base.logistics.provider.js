@@ -9,15 +9,15 @@ class BaseLogisticsProvider {
     this.displayName = displayName || name;
   }
 
-  isConfigured() {
+  async isConfigured() {
     return false;
   }
 
-  getPublicConfig() {
+  async getPublicConfig() {
     return {
       id: this.name,
       name: this.displayName,
-      isConfigured: this.isConfigured(),
+      isConfigured: await this.isConfigured(),
     };
   }
 

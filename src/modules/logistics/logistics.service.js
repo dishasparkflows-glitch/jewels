@@ -3,7 +3,8 @@ const Order = require('../order/order.model');
 const Return = require('../return/return.model');
 const ApiError = require('../../utils/ApiError');
 const { checkOrderAccess } = require('../order/order.utils');
-const { getProvider, getAllProviders, getActiveProviders } = require('./providers');
+const { getProvider, getAllProviders } = require('./providers');
+const { getTenantLogisticsConfig } = require('../../utils/tenantCredentials');
 
 class LogisticsService {
   // ------------------------------- get provider ----------------------------
@@ -11,20 +12,34 @@ class LogisticsService {
     return getProvider(name);
   }
 
+  // ------------------------------- resolve active tenant provider ----------------------------
+  async resolveProvider(name = null) {
+    if (name) {
+      return getProvider(name);
+    }
+    const { activeProvider } = await getTenantLogisticsConfig();
+    return getProvider(activeProvider);
+  }
+
   // ------------------------------- get public config ----------------------------
-  getPublicConfig() {
-    const active = this.getProvider();
+  async getPublicConfig() {
+    const active = await this.resolveProvider();
+    const [isConfigured, availableProviders] = await Promise.all([
+      active.isConfigured(),
+      Promise.all(getAllProviders().map((p) => p.getPublicConfig())),
+    ]);
     return {
       activeProvider: active.name,
       displayName: active.displayName,
-      isConfigured: active.isConfigured(),
-      availableProviders: getAllProviders().map((p) => p.getPublicConfig()),
+      isConfigured,
+      availableProviders,
     };
   }
 
   // ------------------------------- check serviceability ----------------------------
   async checkServiceability(params, providerName = null) {
-    return this.getProvider(providerName).checkServiceability(params);
+    const provider = await this.resolveProvider(providerName);
+    return provider.checkServiceability(params);
   }
 
   // ------------------------------- get courier rates for order ----------------------------
@@ -33,7 +48,8 @@ class LogisticsService {
     if (!order) {
       throw new ApiError(404, 'Order not found');
     }
-    return this.getProvider(providerName).getCourierRatesForOrder(order);
+    const provider = await this.resolveProvider(providerName);
+    return provider.getCourierRatesForOrder(order);
   }
 
   // ------------------------------- create shipment for order ----------------------------
@@ -42,7 +58,8 @@ class LogisticsService {
     if (!order) {
       throw new ApiError(404, 'Order not found');
     }
-    return this.getProvider(providerName).createShipmentForOrder(order, options);
+    const provider = await this.resolveProvider(providerName);
+    return provider.createShipmentForOrder(order, options);
   }
 
   // ------------------------------- assign AWB to order ----------------------------
@@ -51,7 +68,8 @@ class LogisticsService {
     if (!order) {
       throw new ApiError(404, 'Order not found');
     }
-    return this.getProvider(providerName).assignAwbToOrder(order, options);
+    const provider = await this.resolveProvider(providerName);
+    return provider.assignAwbToOrder(order, options);
   }
 
   // ------------------------------- generate shipping label ----------------------------
@@ -60,7 +78,8 @@ class LogisticsService {
     if (!order) {
       throw new ApiError(404, 'Order not found');
     }
-    return this.getProvider(providerName).generateShippingLabel(order);
+    const provider = await this.resolveProvider(providerName);
+    return provider.generateShippingLabel(order);
   }
 
   // ------------------------------- generate manifest ----------------------------
@@ -69,12 +88,14 @@ class LogisticsService {
     if (!order) {
       throw new ApiError(404, 'Order not found');
     }
-    return this.getProvider(providerName).generateManifest(order);
+    const provider = await this.resolveProvider(providerName);
+    return provider.generateManifest(order);
   }
 
   // ------------------------------- track shipment by AWB ----------------------------
   async trackShipmentByAwb(awbCode, providerName = null) {
-    return this.getProvider(providerName).trackShipmentByAwb(awbCode);
+    const provider = await this.resolveProvider(providerName);
+    return provider.trackShipmentByAwb(awbCode);
   }
 
   // ------------------------------- track shipment by order ID ----------------------------
@@ -87,7 +108,8 @@ class LogisticsService {
       throw new ApiError(404, 'Order not found');
     }
     checkOrderAccess(order, user, accessToken);
-    return this.getProvider(providerName).trackShipmentByOrderId(order);
+    const provider = await this.resolveProvider(providerName);
+    return provider.trackShipmentByOrderId(order);
   }
 
   // ------------------------------- cancel shipment ----------------------------
@@ -96,7 +118,8 @@ class LogisticsService {
     if (!order) {
       throw new ApiError(404, 'Order not found');
     }
-    return this.getProvider(providerName).cancelShipment(order);
+    const provider = await this.resolveProvider(providerName);
+    return provider.cancelShipment(order);
   }
 
   // ------------------------------- create return shipment ----------------------------
@@ -105,7 +128,8 @@ class LogisticsService {
     if (!returnDoc) {
       throw new ApiError(404, 'Return record not found');
     }
-    return this.getProvider(providerName).createReturnShipment(returnDoc, options);
+    const provider = await this.resolveProvider(providerName);
+    return provider.createReturnShipment(returnDoc, options);
   }
 
   // ------------------------------- track return shipment ----------------------------
@@ -114,7 +138,8 @@ class LogisticsService {
     if (!returnDoc) {
       throw new ApiError(404, 'Return record not found');
     }
-    return this.getProvider(providerName).trackReturnShipment(returnDoc);
+    const provider = await this.resolveProvider(providerName);
+    return provider.trackReturnShipment(returnDoc);
   }
 
   // ------------------------------- generate return label ----------------------------
@@ -123,7 +148,8 @@ class LogisticsService {
     if (!returnDoc) {
       throw new ApiError(404, 'Return record not found');
     }
-    return this.getProvider(providerName).generateReturnLabel(returnDoc);
+    const provider = await this.resolveProvider(providerName);
+    return provider.generateReturnLabel(returnDoc);
   }
 }
 

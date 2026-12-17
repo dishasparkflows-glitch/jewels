@@ -148,6 +148,11 @@ class ReturnService {
       adminNotes: isAdmin ? (data.adminNotes || '') : '',
     });
 
+    await Order.updateOne(
+      { _id: order._id },
+      { $set: { orderStatus: 'return_requested' } }
+    );
+
     return returnDoc;
   }
 
@@ -177,7 +182,7 @@ class ReturnService {
         .skip(skip)
         .limit(limit)
         .populate('orderId', 'orderNumber orderStatus pricing payment shippingAddress customer items orderTimeline meta')
-        .populate('items.productId', 'basicInfo ornate colorImages sku image')
+        .populate('items.productId', 'basicInfo ornate colorImages sku image productType isOrnate')
         .lean(),
       Return.countDocuments(filter),
     ]);
@@ -196,7 +201,7 @@ class ReturnService {
         .skip(skip)
         .limit(limit)
         .populate('orderId', 'orderNumber orderStatus pricing payment shippingAddress customer items orderTimeline meta')
-        .populate('items.productId', 'basicInfo ornate colorImages sku image')
+        .populate('items.productId', 'basicInfo ornate colorImages sku image productType isOrnate')
         .lean(),
       Return.countDocuments(filter),
     ]);
@@ -254,6 +259,8 @@ class ReturnService {
       const orderPatch = {};
       if (status === 'completed') {
         orderPatch.orderStatus = 'returned';
+      } else if (status === 'rejected') {
+        orderPatch.orderStatus = 'delivered';
       }
       if (refundStatus === 'processed') {
         orderPatch['payment.status'] = 'refunded';
@@ -290,6 +297,14 @@ class ReturnService {
 
     returnDoc.status = 'cancelled';
     await returnDoc.save();
+
+    if (returnDoc.orderId) {
+      await Order.updateOne(
+        { _id: returnDoc.orderId, orderStatus: 'return_requested' },
+        { $set: { orderStatus: 'delivered' } }
+      );
+    }
+
     return returnDoc;
   }
 

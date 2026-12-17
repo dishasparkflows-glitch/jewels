@@ -14,10 +14,10 @@ async function resolvePaymentProvider(requestedProvider) {
   let configured = 'razorpay';
   try {
     const setting = await Setting.findOne({ 'meta.deletedAt': null })
-      .select('paymentProvider')
+      .select('thirdPartyConfig.paymentProvider')
       .lean();
-    if (setting?.paymentProvider) {
-      configured = setting.paymentProvider.toLowerCase();
+    if (setting?.thirdPartyConfig?.paymentProvider) {
+      configured = setting.thirdPartyConfig.paymentProvider.toLowerCase();
     }
   } catch {
     configured = 'razorpay';

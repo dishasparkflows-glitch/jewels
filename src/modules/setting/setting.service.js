@@ -10,6 +10,7 @@ const {
   decryptVaultFromClient,
 } = require('../../utils/encryption');
 const { invalidateTenantCredentialsCache } = require('../../utils/tenantCredentials');
+const { invalidateShiprocketToken } = require('../logistics/providers/shiprocketToken.service');
 
 const STOREFRONT_SETTING_FIELDS =
   '-_id selectedFrontend seasonalEffect businessDetails.companyName businessDetails.emailAddress businessDetails.mobileNumber businessDetails.storeAddress businessDetails.playStoreUrl businessDetails.appStoreUrl businessDetails.googleReviewUrl businessDetails.trustpilotReviewUrl businessDetails.manufacturer businessDetails.countryOfOrigin logoImage.url mobileLogoImage.url certificateImage.url loginModalImage.url trustBadges.title trustBadges.image.url trustBadges.order themeColors socialProof socialMedia topAnnouncement featureFlags featuredIn happyClients footerLinks footerConfig brandVision';
@@ -272,8 +273,6 @@ const normalizeFooterLinksPayload = (footerLinks = {}, options = {}) => {
   return result;
 };
 
-const VALID_PAYMENT_PROVIDERS = ['razorpay', 'ccavenue', 'cashfree', 'phonepe'];
-
 function buildIntegrationsStatus(integrations = {}) {
   const r2 = integrations.cloudflareR2 || {};
   const rp = integrations.payment?.razorpay || {};
@@ -283,6 +282,7 @@ function buildIntegrationsStatus(integrations = {}) {
   const or = integrations.ornate || {};
   const g4 = integrations.ga4 || {};
   const ipi = integrations.ipinfo || {};
+  const sr = integrations.shiprocket || {};
   const hasVal = (v) => typeof v === 'string' && v.trim().length > 0;
 
   return {
@@ -352,6 +352,15 @@ function buildIntegrationsStatus(integrations = {}) {
     ipinfo: {
       configured: Boolean(hasVal(ipi.token)),
       hasToken: hasVal(ipi.token),
+    },
+    shiprocket: {
+      configured: Boolean(hasVal(sr.email) && hasVal(sr.password)),
+      hasEmail: hasVal(sr.email),
+      hasPassword: hasVal(sr.password),
+      hasPickupLocation: hasVal(sr.pickupLocation),
+      hasPickupPincode: hasVal(sr.pickupPincode),
+      hasMockMode: hasVal(sr.mockMode),
+      hasWebhookToken: hasVal(sr.webhookToken),
     },
   };
 }
@@ -476,6 +485,8 @@ class SettingService {
       delete data.integrationsStatus;
     }
 
+    const hadThirdPartyUpdate = Boolean(data?.thirdPartyConfig);
+
     if (data.footerLinks && typeof data.footerLinks === 'object') {
       data.footerLinks = normalizeFooterLinksPayload(data.footerLinks);
     }
@@ -514,6 +525,7 @@ class SettingService {
         'socialMedia',
         'socialProof',
         'businessDetails',
+        'thirdPartyConfig',
         'themeColors',
         'mediaCompression',
         'topAnnouncement',
@@ -537,7 +549,7 @@ class SettingService {
         }
       });
 
-      // Top-level fields (logoImage, mobileLogoImage, certificateImage, loginModalImage, trustBadges, paymentProvider, currentThemeId)
+      // Top-level fields (logoImage, mobileLogoImage, certificateImage, loginModalImage, trustBadges, currentThemeId)
       Object.assign(settings, data);
       await settings.save();
     }
@@ -546,8 +558,9 @@ class SettingService {
       .populate('currentThemeId', 'name code status description')
       .lean();
 
-    if (data && data.paymentProvider) {
+    if (hadThirdPartyUpdate) {
       invalidateTenantCredentialsCache();
+      await invalidateShiprocketToken();
     }
 
     return sanitizeSettingsResponse(updated);
@@ -563,7 +576,7 @@ class SettingService {
     }
 
     const setting = await Setting.findOne({ 'meta.deletedAt': null })
-      .select('paymentProvider integrations')
+      .select('integrations')
       .lean();
 
     const integrations = setting?.integrations || {};
@@ -575,9 +588,9 @@ class SettingService {
     const or = integrations.ornate || {};
     const g4 = integrations.ga4 || {};
     const ipi = integrations.ipinfo || {};
+    const sr = integrations.shiprocket || {};
 
     const payload = {
-      paymentProvider: setting?.paymentProvider || 'razorpay',
       cloudflareR2: {
         accountId: safeDecryptToken(r2.accountId),
         accessKeyId: safeDecryptToken(r2.accessKeyId),
@@ -632,6 +645,14 @@ class SettingService {
       ipinfo: {
         token: safeDecryptToken(ipi.token),
       },
+      shiprocket: {
+        email: safeDecryptToken(sr.email),
+        password: safeDecryptToken(sr.password),
+        pickupLocation: safeDecryptToken(sr.pickupLocation),
+        pickupPincode: safeDecryptToken(sr.pickupPincode),
+        mockMode: safeDecryptToken(sr.mockMode),
+        webhookToken: safeDecryptToken(sr.webhookToken),
+      },
     };
 
     // Always re-encrypt for browser-side decryption with adminSecret; never return plaintext in API
@@ -667,6 +688,7 @@ class SettingService {
     const or = decrypted?.ornate || {};
     const g4 = decrypted?.ga4 || {};
     const ipi = decrypted?.ipinfo || {};
+    const sr = decrypted?.shiprocket || {};
 
     const encryptedIntegrations = {
       cloudflareR2: {
@@ -723,33 +745,31 @@ class SettingService {
       ipinfo: {
         token: encryptFieldValue(ipi.token),
       },
+      shiprocket: {
+        email: encryptFieldValue(sr.email),
+        password: encryptFieldValue(sr.password),
+        pickupLocation: encryptFieldValue(sr.pickupLocation),
+        pickupPincode: encryptFieldValue(sr.pickupPincode),
+        mockMode: encryptFieldValue(sr.mockMode),
+        webhookToken: encryptFieldValue(sr.webhookToken),
+      },
     };
 
     let settings = await Setting.findOne({ 'meta.deletedAt': null });
-    const nextProvider =
-      typeof decrypted?.paymentProvider === 'string' &&
-      VALID_PAYMENT_PROVIDERS.includes(decrypted.paymentProvider.toLowerCase().trim())
-        ? decrypted.paymentProvider.toLowerCase().trim()
-        : null;
-
     if (!settings) {
       settings = await Setting.create({
-        ...(nextProvider ? { paymentProvider: nextProvider } : {}),
         integrations: encryptedIntegrations,
       });
     } else {
       settings.integrations = encryptedIntegrations;
-      if (nextProvider) {
-        settings.paymentProvider = nextProvider;
-      }
       settings.markModified('integrations');
       await settings.save();
     }
 
     invalidateTenantCredentialsCache();
+    await invalidateShiprocketToken();
 
     return {
-      paymentProvider: settings.paymentProvider,
       integrationsStatus: buildIntegrationsStatus(settings.integrations),
     };
   }

@@ -133,12 +133,27 @@ const settingSchema = new mongoose.Schema(
       format: { type: String, default: 'image/webp' },
     },
 
-    // Payment Gateway & Settlement
-    paymentProvider: {
-      type: String,
-      enum: ['razorpay', 'ccavenue', 'cashfree', 'phonepe'],
-      default: 'razorpay',
-      trim: true,
+    // Third-Party Provider Configuration
+    thirdPartyConfig: {
+      _id: false,
+      paymentProvider: {
+        type: String,
+        enum: ['razorpay', 'ccavenue', 'cashfree', 'phonepe'],
+        default: 'razorpay',
+        trim: true,
+      },
+      logisticsProvider: {
+        type: String,
+        enum: ['shiprocket', 'delhivery', 'bluedart', 'dtdc', 'manual'],
+        default: 'shiprocket',
+        trim: true,
+      },
+      smsProvider: {
+        type: String,
+        enum: ['netsms', 'twilio'],
+        default: 'netsms',
+        trim: true,
+      },
     },
 
     // Active Storefront Frontend Template (e.g. 'frontend-a', 'frontend-b', 'frontend-c')
@@ -560,6 +575,15 @@ const settingSchema = new mongoose.Schema(
       ipinfo: {
         _id: false,
         token: { type: String, trim: true, default: '' },
+      },
+      shiprocket: {
+        _id: false,
+        email: { type: String, trim: true, default: '' },
+        password: { type: String, trim: true, default: '' },
+        pickupLocation: { type: String, trim: true, default: '' },
+        pickupPincode: { type: String, trim: true, default: '' },
+        mockMode: { type: String, trim: true, default: '' },
+        webhookToken: { type: String, trim: true, default: '' },
       },
     },
   },

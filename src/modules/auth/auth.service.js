@@ -4,7 +4,7 @@ const { OAuth2Client } = require('google-auth-library');
 const User = require('../user/user.model');
 const Tenant = require('../tenant/tenant.model');
 const ApiError = require('../../utils/ApiError');
-const { JWT, STORE_NAME, URL, ROLES } = require('../../config/constants');
+const { JWT, STORE_NAME, URL: APP_URLS, ROLES } = require('../../config/constants');
 const smsService = require('../sms/sms.service');
 const otpService = require('../otp/otp.service');
 const notificationService = require('../notification/notification.service');
@@ -367,8 +367,8 @@ class AuthService {
       (options.portal !== 'storefront' && (user.role === 'admin' || user.role === 'super_admin'));
 
     const baseUrl = isAdminRequest
-      ? (URL.ADMIN_URL)
-      : (URL.FRONTEND_URL);
+      ? (APP_URLS.ADMIN_URL)
+      : (APP_URLS.FRONTEND_URL);
 
     const clientUrl = baseUrl.replace(/\/+$/, '');
     const resetUrl = new URL(`${clientUrl}/reset-password`);

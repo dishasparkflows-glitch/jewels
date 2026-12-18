@@ -197,6 +197,16 @@ const INTEGRATION_SECTIONS = [
     requiredFields: ['token'],
   },
   {
+    path: ['redis'],
+    fields: ['url'],
+    requiredFields: ['url'],
+  },
+  {
+    path: ['whatsapp'],
+    fields: ['apiUrl', 'apiKey', 'token', 'instanceId', 'phoneNumber', 'phoneNumberId', 'wabaId'],
+    requiredFields: ['apiUrl', 'instanceId'],
+  },
+  {
     path: ['shiprocket'],
     fields: ['email', 'password', 'pickupLocation', 'pickupPincode', 'mockMode', 'webhookToken'],
     requiredFields: ['email', 'password'],
@@ -541,7 +551,7 @@ function formatStorefrontLookup(setting = {}, announcement = null) {
       intensity: setting.seasonalEffect?.intensity || 'medium',
       speed: setting.seasonalEffect?.speed || 'normal',
       color: setting.seasonalEffect?.color || '#8b77f2',
-      scope: 'home',
+      scope: setting.seasonalEffect?.scope === 'all' ? 'all' : 'home',
     },
     footerLinks: normalizeFooterLinksPayload(setting.footerLinks || {}, {
       activeOnly: true,

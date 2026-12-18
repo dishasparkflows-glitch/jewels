@@ -105,7 +105,7 @@ const storeSchema = new mongoose.Schema(
     timings: {
       type: String,
       trim: true,
-      default: '10:30 AM â€“ 8:30 PM (Mon â€“ Sun)',
+      default: '10:30 AM – 8:30 PM (Mon – Sun)',
     },
     image: {
       url: { type: String, default: '' },

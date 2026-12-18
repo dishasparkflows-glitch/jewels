@@ -669,35 +669,6 @@ class WhatsAppService {
       return { success: false, error: err.message };
     }
   }
-
-  // ─── Forwarded Template Operations (Backward Compatibility) ────────
-  getTemplates(queryParams) {
-    return whatsappTemplateService.getTemplates(queryParams);
-  }
-  getTemplateById(id) {
-    return whatsappTemplateService.getTemplateById(id);
-  }
-  createTemplate(data, userId) {
-    return whatsappTemplateService.createTemplate(data, userId);
-  }
-  updateTemplate(id, data, userId) {
-    return whatsappTemplateService.updateTemplate(id, data, userId);
-  }
-  updateTemplateStatus(id, statusData, userId) {
-    return whatsappTemplateService.updateTemplateStatus(id, statusData, userId);
-  }
-  previewTemplate(id, context) {
-    return whatsappTemplateService.previewTemplate(id, context);
-  }
-  deleteTemplate(id) {
-    return whatsappTemplateService.deleteTemplate(id);
-  }
-  getProviderTemplates() {
-    return whatsappTemplateService.getProviderTemplates();
-  }
-  syncProviderTemplates() {
-    return whatsappTemplateService.syncProviderTemplates();
-  }
 }
 
 module.exports = new WhatsAppService();

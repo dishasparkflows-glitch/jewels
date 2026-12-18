@@ -15,7 +15,7 @@ class WhatsAppController {
     // ------------------------------- get whatsapp integration status ----------------------------
   getIntegrationStatus = catchAsync(async (req, res) => {
     const result = await whatsappService.getIntegrationStatus();
-    ApiResponse.success(res, null, 'Integration status retrieved');
+    ApiResponse.success(res, result, 'Integration status retrieved');
   });
 
     // ------------------------------- disconnect whatsapp integration ----------------------------

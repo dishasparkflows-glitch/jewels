@@ -10,7 +10,6 @@ const Product = require('../product/product.model');
 const User = require('../user/user.model');
 const Cart = require('../cart/cart.model');
 const Wishlist = require('../wishlist/wishlist.model');
-const Category = require('../category/category.model');
 const Order = require('../order/order.model');
 
 // ─── 5-Minute In-Memory Server Cache ──────────────────────────────────────────
@@ -41,11 +40,6 @@ function setCachedReport(cacheKey, data) {
     reportCache.delete(oldestKey);
   }
   reportCache.set(scopeReportCacheKey(cacheKey), { timestamp: Date.now(), data });
-}
-
-// ------------------------------- clear report cache ----------------------------
-function clearReportCache() {
-  reportCache.clear();
 }
 
 // ─── Date Validation & Helpers ────────────────────────────────────────────────

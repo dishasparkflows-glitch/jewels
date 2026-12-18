@@ -90,7 +90,7 @@ function createTenantAwareProxy(name, masterModel) {
  * Installs a unified `mongoose.model()` hook that:
  * 1. Applies `metaPlugin` to top-level schemas when appropriate.
  * 2. Registers tenant schemas and returns an AsyncLocalStorage-aware Proxy for tenant models.
- * 3. Keeps Master-only models (`Owner`, `Frontend`) pinned to the Master DB.
+ * 3. Keeps Master-only models (`Frontend`, `Tenant`, `Module`) pinned to the Master DB.
  */
 function installMongooseTenantHook() {
   if (mongoose._tenantModelHookInstalled) {
@@ -131,25 +131,9 @@ function installMongooseTenantHook() {
   };
 }
 
-function getTenantModel(tenantDb, modelName) {
-  if (MASTER_ONLY_MODELS.has(modelName)) {
-    return mongoose.model(modelName);
-  }
-  if (!tenantDb) {
-    throw new Error(`No tenant connection available for model "${modelName}"`);
-  }
-  return ensureModelOnConnection(tenantDb, modelName);
-}
-
-function getRegisteredTenantModelNames() {
-  return Array.from(registeredSchemas.keys());
-}
-
 module.exports = {
   MASTER_ONLY_MODELS,
   installMongooseTenantHook,
   ensureTenantModelsRegistered,
   ensureModelOnConnection,
-  getTenantModel,
-  getRegisteredTenantModelNames,
 };

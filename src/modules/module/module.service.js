@@ -217,17 +217,6 @@ class ModuleService {
             await settingsCol.insertOne(settingsSet);
           }
         }
-        await tenantConn.db
-          .collection('website_theme_settings')
-          .updateOne(
-            { key: 'storefront' },
-            {
-              $inc: { revision: 1 },
-              $set: { updatedAt: now, ...(tenantObjId ? { tenantId: tenantObjId } : {}) },
-            },
-            { upsert: true }
-          )
-          .catch(() => {});
       }
 
       const activeCount = ops.filter((op) => op.updateOne.update.$set.status === 'active').length;
@@ -295,17 +284,6 @@ class ModuleService {
       .select('_id slug name group path status')
       .sort({ group: 1, name: 1 })
       .lean();
-  }
-
-  /**
-   * Returns module slugs that are inactive in the local `modules` collection (empty if all are active).
-   */
-  async getInactiveModuleIds() {
-    if (mongoose.connection.readyState !== 1) return [];
-    const rows = await Module.find({ status: 'inactive', 'meta.deletedAt': null })
-      .select('slug')
-      .lean();
-    return rows.map((r) => r.slug).filter(Boolean);
   }
 
   /**

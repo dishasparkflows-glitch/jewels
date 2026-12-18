@@ -101,10 +101,9 @@ class RazorpayService extends BasePaymentProvider {
       .update(`${razorpayOrderId}|${razorpayPaymentId}`)
       .digest('hex');
 
-    const isValid = crypto.timingSafeEqual(
-      Buffer.from(expectedSignature, 'utf8'),
-      Buffer.from(razorpaySignature, 'utf8')
-    );
+    const expectedBuf = Buffer.from(expectedSignature, 'utf8');
+    const actualBuf = Buffer.from(String(razorpaySignature), 'utf8');
+    const isValid = expectedBuf.length === actualBuf.length && crypto.timingSafeEqual(expectedBuf, actualBuf);
 
     if (!isValid) {
       throw new ApiError(400, 'Invalid Razorpay payment signature');

@@ -624,6 +624,20 @@ const settingSchema = new mongoose.Schema(
         _id: false,
         token: { type: String, trim: true, default: '' },
       },
+      redis: {
+        _id: false,
+        url: { type: String, trim: true, default: '' },
+      },
+      whatsapp: {
+        _id: false,
+        apiUrl: { type: String, trim: true, default: '' },
+        apiKey: { type: String, trim: true, default: '' },
+        token: { type: String, trim: true, default: '' },
+        instanceId: { type: String, trim: true, default: '' },
+        phoneNumber: { type: String, trim: true, default: '' },
+        phoneNumberId: { type: String, trim: true, default: '' },
+        wabaId: { type: String, trim: true, default: '' },
+      },
       shiprocket: {
         _id: false,
         email: { type: String, trim: true, default: '' },

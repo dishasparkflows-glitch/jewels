@@ -45,7 +45,6 @@ const {
   buildPriceRangeConditions,
   getProductPopulateOptions,
   extractSizeChart,
-  formatSizeChart,
   normalizeStoneConfig,
   enforceFixedColorStoneRates,
   isTruthyFlag,
@@ -230,32 +229,12 @@ class ProductService {
     };
   }
 
-  _getProductPopulateOptions() {
-    return getProductPopulateOptions();
-  }
-
   async _extractSizeChart(product) {
     return extractSizeChart(product);
   }
 
-  _formatSizeChart(chart, categoryName = '') {
-    return formatSizeChart(chart, categoryName);
-  }
-
-  _buildBaseListFilter(queryParams = {}) {
-    return buildBaseListFilter(queryParams);
-  }
-
-  async _resolveCategoryFilter(categoryParam) {
-    return resolveCategoryFilter(categoryParam);
-  }
-
   async _getWishlistSet(userId) {
     return getWishlistSet(userId);
-  }
-
-  _formatHomeProduct(p) {
-    return formatHomeProduct(p);
   }
 
   // ------------------------------- internal shared helpers ----------------------------

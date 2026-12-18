@@ -54,6 +54,8 @@ async function loadTenantCredentials() {
   const or = integrations.ornate || {};
   const g4 = integrations.ga4 || {};
   const ipi = integrations.ipinfo || {};
+  const rd = integrations.redis || {};
+  const wa = integrations.whatsapp || {};
   const sr = integrations.shiprocket || {};
 
   const tpc = doc?.thirdPartyConfig || {};
@@ -117,6 +119,18 @@ async function loadTenantCredentials() {
     },
     ipinfo: {
       token: decryptField(ipi.token),
+    },
+    redis: {
+      url: decryptField(rd.url),
+    },
+    whatsapp: {
+      apiUrl: decryptField(wa.apiUrl),
+      apiKey: decryptField(wa.apiKey),
+      token: decryptField(wa.token),
+      instanceId: decryptField(wa.instanceId),
+      phoneNumber: decryptField(wa.phoneNumber),
+      phoneNumberId: decryptField(wa.phoneNumberId),
+      wabaId: decryptField(wa.wabaId),
     },
     shiprocket: {
       email: decryptField(sr.email),
@@ -264,6 +278,34 @@ async function getTenantIpInfoConfig() {
 }
 
 /**
+ * Resolves effective Redis URL from the active tenant's Setting table.
+ */
+async function getTenantRedisConfig() {
+  const tenant = await loadTenantCredentials();
+  const rd = tenant.redis || {};
+  return {
+    url: rd.url,
+  };
+}
+
+/**
+ * Resolves effective WhatsApp (ConnectWhats) credentials from the active tenant's Setting table.
+ */
+async function getTenantWhatsAppConfig() {
+  const tenant = await loadTenantCredentials();
+  const wa = tenant.whatsapp || {};
+  return {
+    apiUrl: wa.apiUrl,
+    apiKey: wa.apiKey,
+    token: wa.token,
+    instanceId: wa.instanceId,
+    phoneNumber: wa.phoneNumber,
+    phoneNumberId: wa.phoneNumberId,
+    wabaId: wa.wabaId,
+  };
+}
+
+/**
  * Resolves effective Shiprocket Logistics credentials & settings from the active tenant's Setting table.
  */
 async function getTenantShiprocketConfig() {
@@ -310,6 +352,8 @@ module.exports = {
   getTenantOrnateConfig,
   getTenantGa4Config,
   getTenantIpInfoConfig,
+  getTenantRedisConfig,
+  getTenantWhatsAppConfig,
   getTenantShiprocketConfig,
   getTenantLogisticsConfig,
   getTenantSmsConfig,

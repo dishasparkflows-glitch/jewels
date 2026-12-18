@@ -17,7 +17,6 @@ class ThemeService {
       name: data.name.trim(),
       code,
       description: data.description || '',
-      schedule: data.schedule || {},
       meta: { createdBy: actorId, updatedBy: actorId },
     });
     return theme;
@@ -104,9 +103,9 @@ class ThemeService {
   async update(id, data, actorId) {
     const theme = await this.getById(id);
     if (theme.status === 'archived') throw new ApiError(409, 'Archived themes cannot be edited.');
-    if (data.status) throw new ApiError(400, 'Theme status can only be changed through publish or schedule actions.');
+    if (data.status) throw new ApiError(400, 'Theme status can only be changed through theme activation.');
 
-    for (const key of ['name', 'description', 'schedule']) {
+    for (const key of ['name', 'description']) {
       if (data[key] !== undefined) theme[key] = data[key];
     }
     if (data.code !== undefined) {
@@ -122,64 +121,6 @@ class ThemeService {
     return theme;
   }
 
-  async settings() {
-    let setting = await Setting.findOne({ 'meta.deletedAt': null });
-    if (!setting) {
-      setting = await Setting.findOne();
-    }
-    return {
-      activeThemeId: setting?.currentThemeId || null,
-    };
-  }
-
-  async setActive(theme, actorId) {
-    await Setting.updateOne(
-      { 'meta.deletedAt': null },
-      { $set: { currentThemeId: theme._id } }
-    );
-    theme.status = 'active';
-    theme.publishedAt = new Date();
-    if (theme.schedule) theme.schedule.startAt = null;
-    theme.meta = theme.meta || {};
-    theme.meta.updatedBy = actorId || theme.meta.updatedBy;
-    await theme.save();
-
-    // When theme becomes active, take theme_media_mappings and sync mapped images to banner & featured tables
-    try {
-      const themeMediaMappingService = require('./themeMediaMapping.service');
-      await themeMediaMappingService.syncThemeMappingsToRecords(theme._id);
-    } catch (err) {
-      console.warn('[ThemeService.setActive] syncThemeMappingsToRecords error:', err.message);
-    }
-
-    return { theme, success: true };
-  }
-
-  // ------------------------------- publish website theme ----------------------------
-  async publish(id, data = {}, actorId) {
-    const theme = await this.getById(id);
-    if (theme.status === 'archived') throw new ApiError(409, 'Archived themes cannot be published.');
-    const startAt = data.startAt ? new Date(data.startAt) : null;
-    const endAt = data.endAt ? new Date(data.endAt) : null;
-    if (startAt && Number.isNaN(startAt.getTime())) throw new ApiError(400, 'Invalid schedule start date.');
-    if (endAt && Number.isNaN(endAt.getTime())) throw new ApiError(400, 'Invalid schedule end date.');
-    if (endAt && endAt <= (startAt || new Date())) throw new ApiError(400, 'End date must be later than the start date.');
-    if (data.fallbackThemeId) {
-      const fallback = await this.getById(data.fallbackThemeId);
-      if (String(fallback._id) === String(theme._id)) throw new ApiError(400, 'A theme cannot fall back to itself.');
-      if (fallback.status === 'scheduled') throw new ApiError(400, 'A scheduled theme cannot be used as an expiry fallback.');
-    }
-    if (startAt && startAt > new Date()) {
-      theme.schedule = { startAt, endAt, fallbackThemeId: data.fallbackThemeId || null };
-      theme.status = 'scheduled';
-      await theme.save();
-      return { theme, scheduled: true };
-    }
-    theme.schedule = { startAt: null, endAt, fallbackThemeId: data.fallbackThemeId || null };
-    await theme.save();
-    return { ...(await this.setActive(theme, actorId)), scheduled: false };
-  }
-
   // ------------------------------- remove website theme ----------------------------
   async remove(id, actorId) {
     const theme = await this.getById(id);
@@ -189,7 +130,7 @@ class ThemeService {
     theme.meta.updatedBy = actorId || null;
     theme.status = 'archived';
     await theme.save();
-    // Clear only references to this theme; preserve unrelated live/scheduled themes.
+    // Clear only references to this theme; preserve unrelated live themes.
     await Setting.updateOne(
       { currentThemeId: theme._id },
       { $set: { currentThemeId: null } }
@@ -221,31 +162,6 @@ class ThemeService {
         ? { id: String(theme._id), name: theme.name, code: theme.code }
         : null,
     };
-  }
-
-  // ------------------------------- reconcile theme schedule ----------------------------
-  async reconcileSchedule() {
-    const settings = await this.settings();
-    const now = new Date();
-    if (settings.activeThemeId) {
-      const active = await Theme.findOne({ _id: settings.activeThemeId, 'meta.deletedAt': null });
-      if (active?.schedule?.endAt && active.schedule.endAt <= now) {
-        const fallbackId = active.schedule.fallbackThemeId;
-        const fallback = fallbackId ? await Theme.findOne({ _id: fallbackId, 'meta.deletedAt': null }) : null;
-        await active.save();
-        if (fallback) {
-          await this.setActive(fallback, null);
-          return { expiredThemeId: active._id, activatedThemeId: fallback._id };
-        } else {
-          await Setting.updateOne(
-            { 'meta.deletedAt': null },
-            { $set: { currentThemeId: null } }
-          );
-          return { expiredThemeId: active._id };
-        }
-      }
-    }
-    return null;
   }
 }
 

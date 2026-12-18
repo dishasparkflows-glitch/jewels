@@ -147,7 +147,6 @@ module.exports = {
     COUPON_EXPIRATION: '0 0,12 * * *', // Every 12 AM and 12 PM
     OFFER_EXPIRATION_CRON: process.env.OFFER_EXPIRATION_CRON || '0 * * * *',
     ORNATE_SYNC: process.env.ORNATE_SYNC_CRON || '0 */2 * * *',
-    THEME_CRON_ENABLED: process.env.THEME_CRON_ENABLED !== 'false',
   },
 
   // IPinfo Lite Geolocation

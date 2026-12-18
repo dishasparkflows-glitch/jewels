@@ -690,9 +690,6 @@ class ThemeMediaMappingService {
     );
 
     theme.status = 'active';
-    theme.publishedAt = new Date();
-    theme.schedule = theme.schedule || {};
-    theme.schedule.startAt = null;
     if (actorId) {
       theme.meta = theme.meta || {};
       theme.meta.updatedBy = actorId;

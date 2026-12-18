@@ -6,7 +6,6 @@ const { connectRedis } = require('./config/redis');
 const app = require('./app');
 const { startBannerCron } = require('./modules/banner/banner.cron');
 const { startCouponExpirationCron } = require('./modules/coupon/coupon.cron');
-const { startThemeCron } = require('./modules/theme/theme.cron');
 const moduleService = require('./modules/module/module.service');
 
 const http = require('http');
@@ -34,9 +33,6 @@ connectDB().then(async () => {
 
   // Expire coupons nightly at midnight Asia/Kolkata.
   startCouponExpirationCron();
-
-  // Activate scheduled storefront themes and apply campaign expiry fallbacks.
-  startThemeCron();
 
   const server = http.createServer(app);
   initViewerSocket(server);

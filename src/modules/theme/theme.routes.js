@@ -19,7 +19,6 @@ router.get('/', ...adminOnly, themeController.list);
 router.post('/', ...adminOnly, themeController.create);
 
 router.put('/:id/media', ...adminOnly, themeController.saveMedia);
-router.post('/:id/publish', ...adminOnly, themeController.publish);
 router.get('/:id', ...adminOnly, themeController.getOne);
 router.put('/:id', ...adminOnly, themeController.update);
 router.delete('/:id', ...adminOnly, themeController.remove);

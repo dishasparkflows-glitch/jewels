@@ -8,6 +8,11 @@ class FrontendController {
     ApiResponse.success(res, items, 'Frontends retrieved successfully');
   });
 
+  getLookup = catchAsync(async (req, res) => {
+    const items = await frontendService.getAll({ status: 'active' });
+    ApiResponse.success(res, items, 'Frontends lookup retrieved successfully');
+  });
+
   getOne = catchAsync(async (req, res) => {
     const item = await frontendService.getById(req.params.id);
     ApiResponse.success(res, item, 'Frontend retrieved successfully');

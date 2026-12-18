@@ -48,7 +48,7 @@ class TenantService {
     const unique = new Set();
     for (const mod of modulesInput) {
       const id = String(mod || '').trim();
-      if (id && VALID_MODULE_IDS.has(id)) {
+      if (id && id !== 'tenants' && VALID_MODULE_IDS.has(id)) {
         unique.add(id);
       }
     }

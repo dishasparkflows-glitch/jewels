@@ -262,14 +262,14 @@ const settingSchema = new mongoose.Schema(
     },
 
     // Active Storefront Frontend Reference
-    selectedFrontendId: {
+    frontendId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Frontend',
       default: null,
     },
 
     // Storefront Theme
-    currentThemeId: {
+    themeId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Theme',
       default: null,

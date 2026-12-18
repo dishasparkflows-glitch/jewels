@@ -183,7 +183,7 @@ class ModuleService {
       await col.createIndex({ slug: 1 }, { unique: true }).catch(() => {});
       await col.createIndex({ status: 1 }).catch(() => {});
 
-      // Sync tenant's selectedFrontendId & currentThemeId into their database's settings collection
+      // Sync tenant's frontendId & themeId into their database's settings collection
       if (tenant.selectedFrontend || tenant.themeId !== undefined) {
         const frontendObjId =
           tenant.selectedFrontend &&
@@ -197,8 +197,8 @@ class ModuleService {
             : null;
 
         const settingsSet = {
-          ...(frontendObjId ? { selectedFrontendId: frontendObjId } : {}),
-          ...(tenant.themeId !== undefined ? { currentThemeId: themeObjId } : {}),
+          ...(frontendObjId ? { frontendId: frontendObjId } : {}),
+          ...(tenant.themeId !== undefined ? { themeId: themeObjId } : {}),
           ...(tenantObjId ? { tenantId: tenantObjId } : {}),
         };
 

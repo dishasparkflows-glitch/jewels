@@ -132,8 +132,8 @@ class ThemeService {
     await theme.save();
     // Clear only references to this theme; preserve unrelated live themes.
     await Setting.updateOne(
-      { currentThemeId: theme._id },
-      { $set: { currentThemeId: null } }
+      { themeId: theme._id },
+      { $set: { themeId: null } }
     );
     return { id: String(theme._id) };
   }
@@ -144,8 +144,8 @@ class ThemeService {
     let revision = 0;
 
     try {
-      const storeSetting = await Setting.findOne({ 'meta.deletedAt': null }).select('currentThemeId').lean();
-      if (storeSetting?.currentThemeId) activeThemeId = storeSetting.currentThemeId;
+      const storeSetting = await Setting.findOne({ 'meta.deletedAt': null }).select('themeId').lean();
+      if (storeSetting?.themeId) activeThemeId = storeSetting.themeId;
     } catch (_) {}
 
     if (!activeThemeId) {

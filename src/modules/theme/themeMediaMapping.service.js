@@ -677,7 +677,7 @@ class ThemeMediaMappingService {
       { 'meta.deletedAt': null },
       {
         $set: {
-          currentThemeId: theme._id,
+          themeId: theme._id,
         },
       },
       { returnDocument: 'after' }
@@ -721,8 +721,8 @@ class ThemeMediaMappingService {
 
     let themeId = activeThemeId;
     if (!themeId) {
-      const settings = await Setting.findOne({ 'meta.deletedAt': null }).select('currentThemeId').lean();
-      themeId = settings?.currentThemeId;
+      const settings = await Setting.findOne({ 'meta.deletedAt': null }).select('themeId').lean();
+      themeId = settings?.themeId;
     }
 
     if (!themeId) {

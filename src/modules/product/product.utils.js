@@ -1857,6 +1857,349 @@ const resolveUpdateSlugs = (data, existing) => {
   }
 };
 
+// ------------------------------- authoritative server-side pricing ----------------------------
+const PRICING_POPULATE_PATHS = new Set([
+  'categoryIds',
+  'sizeIds',
+  'metalColorIds',
+  'metalPurityIds',
+  'typeId',
+  'shapeId',
+  'colorId',
+  'clarityId',
+  'variants.metalColorId',
+  'variants.metalPurityId',
+  'variants.diamondTypeId',
+  'variants.diamondShapeId',
+  'variants.diamondColorId',
+  'variants.diamondClarityId',
+  'sideDiamondRows.diamondColorId',
+  'sideDiamondRows.diamondClarityId',
+  'colorStoneRows.diamondShapeId',
+]);
+
+const getPricingPopulateOptions = () =>
+  getProductPopulateOptions().filter((opt) => PRICING_POPULATE_PATHS.has(opt.path));
+
+const firstPositivePrice = (...values) => {
+  for (const val of values) {
+    const num = Number(val);
+    if (Number.isFinite(num) && num > 0) return num;
+  }
+  return 0;
+};
+
+const roundCurrency = (val) => {
+  const num = Number(val);
+  if (!Number.isFinite(num) || num === 0) return 0;
+  return Math.round((num + Number.EPSILON) * 100) / 100;
+};
+
+const roundWeightValue = (val) => {
+  const num = Number(val);
+  if (!Number.isFinite(num) || num === 0) return 0;
+  return Math.round((num + Number.EPSILON) * 1000) / 1000;
+};
+
+const parseSizeNumeric = (rawSize) => {
+  const str = String(rawSize || '').trim();
+  if (!str) return NaN;
+  const hyphenDecimalMatch = str.match(/^(\d)-(\d)(?!\d)/);
+  if (hyphenDecimalMatch) {
+    return parseFloat(`${hyphenDecimalMatch[1]}.${hyphenDecimalMatch[2]}`);
+  }
+  const match = str.match(/(\d+(?:\.\d+)?)/);
+  return match ? parseFloat(match[1]) : parseFloat(str);
+};
+
+const collectProductSizingRules = (source) => {
+  if (!source || typeof source !== 'object') return [];
+  if (Array.isArray(source)) return source.flatMap(collectProductSizingRules);
+  if (source.categoryIds || source.category) {
+    return [
+      ...collectProductSizingRules(source.categoryIds),
+      ...collectProductSizingRules(source.category),
+    ];
+  }
+  if (source.sizingConfig !== undefined) {
+    if (Array.isArray(source.sizingConfig)) {
+      return source.sizingConfig.filter((r) => r && typeof r === 'object');
+    }
+    if (source.sizingConfig && typeof source.sizingConfig === 'object') {
+      return [source.sizingConfig];
+    }
+    return [];
+  }
+  if (source.isScalable !== undefined || source.baseSize !== undefined) {
+    return [source];
+  }
+  return [];
+};
+
+const extractProductSizingConfig = (product, selectedSize = null, sizeList = []) => {
+  const rules = collectProductSizingRules(product);
+  if (rules.length === 0) return null;
+
+  let targetType = '';
+  if (selectedSize && typeof selectedSize === 'object' && selectedSize.sizeType) {
+    targetType = String(selectedSize.sizeType).trim().toLowerCase();
+  } else {
+    const candidates = [
+      ...(Array.isArray(sizeList) ? sizeList : []),
+      ...(Array.isArray(product?.sizeIds) ? product.sizeIds : []),
+    ];
+    if (selectedSize) {
+      const targetKey = String(
+        typeof selectedSize === 'object'
+          ? selectedSize._id || selectedSize.id || selectedSize.name || ''
+          : selectedSize
+      );
+      const matched = candidates.find(
+        (s) => s && typeof s === 'object' && String(s._id || s.id || s.name || '') === targetKey
+      );
+      if (matched?.sizeType) targetType = String(matched.sizeType).trim().toLowerCase();
+    }
+    if (!targetType) {
+      const firstTyped = candidates.find((s) => s && typeof s === 'object' && s.sizeType);
+      if (firstTyped?.sizeType) targetType = String(firstTyped.sizeType).trim().toLowerCase();
+    }
+  }
+
+  if (targetType) {
+    const matched = rules.find(
+      (r) => String(r?.sizeType || '').trim().toLowerCase() === targetType
+    );
+    if (matched) return matched;
+  }
+
+  return rules.find((r) => Boolean(r?.isScalable)) || rules[0];
+};
+
+const calculateSizeAdjustedMetalWeight = ({
+  baseMetalWeight = 0,
+  selectedSize = '',
+  sizeList = [],
+  product = null,
+}) => {
+  const baseWeightNum = Number(baseMetalWeight) || 0;
+  if (baseWeightNum <= 0 || !selectedSize) return baseWeightNum;
+
+  const sizing = extractProductSizingConfig(product, selectedSize, sizeList);
+  if (!sizing?.isScalable) return baseWeightNum;
+
+  let sizeNameStr = '';
+  if (typeof selectedSize === 'object' && selectedSize?.name) {
+    sizeNameStr = selectedSize.name;
+  } else if (Array.isArray(sizeList) && sizeList.length > 0) {
+    const matched = sizeList.find(
+      (s) => String(s?._id || s?.id || s?.name || s) === String(selectedSize)
+    );
+    sizeNameStr = matched ? matched.name || String(matched) : String(selectedSize);
+  } else {
+    sizeNameStr = String(selectedSize);
+  }
+
+  const sizeNum = parseSizeNumeric(sizeNameStr);
+  const baseSize = Number(sizing.baseSize);
+  const stepSize = Number(sizing.stepSize) || 1;
+  const pctPerStep = Number(sizing.percentPerStep) || 0;
+
+  if (!Number.isFinite(sizeNum) || !Number.isFinite(baseSize) || pctPerStep <= 0) {
+    return baseWeightNum;
+  }
+
+  const stepsDiff = (sizeNum - baseSize) / stepSize;
+  const factor = Math.max(0.4, 1 + (stepsDiff * pctPerStep) / 100);
+  return roundWeightValue(baseWeightNum * factor);
+};
+
+const resolveSelectedProductVariant = (product, { selectedAttributes = null } = {}) => {
+  const variants = Array.isArray(product?.variants) ? product.variants : [];
+  if (variants.length === 0) return null;
+
+  const attrs = selectedAttributes && typeof selectedAttributes === 'object' ? selectedAttributes : {};
+  if (Object.keys(attrs).length === 0) {
+    return variants[0];
+  }
+
+  let matched = pickStorefrontVariant(variants, attrs);
+  if (!matched && attrs.caratWeight !== undefined && attrs.caratWeight !== '' && attrs.caratWeight !== null) {
+    const withoutCarat = { ...attrs };
+    delete withoutCarat.caratWeight;
+    matched = pickStorefrontVariant(variants, withoutCarat);
+  }
+  if (!matched && (attrs.metalPurity || attrs.metalColor)) {
+    matched = pickStorefrontVariant(variants, {
+      metalPurity: attrs.metalPurity,
+      metalColor: attrs.metalColor,
+    });
+  }
+  return matched || variants[0];
+};
+
+const resolveAuthoritativeProductPrice = (
+  product,
+  { selectedAttributes = null, selectedSize = '' } = {}
+) => {
+  if (!product) {
+    return { unitPrice: 0, variant: null, sku: '' };
+  }
+
+  const pType = String(product.productType || '').toLowerCase();
+  const isFixedPrice = Boolean(product.isOrnate) || pType === 'silver' || pType === 'diamond';
+  const variants = Array.isArray(product.variants) ? product.variants : [];
+
+  if (isFixedPrice || variants.length === 0) {
+    const fixedPrice =
+      pType === 'diamond'
+        ? firstPositivePrice(
+            product.pricing?.salePrice,
+            product.price,
+            product.pricing?.mrp,
+            product.pricing?.calculatedPrice
+          )
+        : firstPositivePrice(
+            product.pricing?.salePrice,
+            product.pricing?.ornatePrice,
+            product.price,
+            product.pricing?.mrp,
+            product.pricing?.calculatedPrice
+          );
+
+    return {
+      unitPrice: roundCurrency(fixedPrice),
+      variant: null,
+      sku: product.basicInfo?.sku || '',
+    };
+  }
+
+  const variant = resolveSelectedProductVariant(product, { selectedAttributes });
+  const baseFinal = firstPositivePrice(
+    variant?.price,
+    product.pricing?.salePrice,
+    product.pricing?.mrp,
+    product.pricing?.calculatedPrice,
+    product.price
+  );
+  const resolvedSku = variant?.sku || product.basicInfo?.sku || '';
+
+  if (baseFinal <= 0) {
+    return { unitPrice: 0, variant, sku: resolvedSku };
+  }
+
+  const gstPercentage = Number(product.pricing?.gstPercentage ?? 3);
+  const gstPct = gstPercentage / 100;
+  const baseSubtotal = roundCurrency(baseFinal / (1 + gstPct));
+  const sizeList = Array.isArray(product.sizeIds) ? product.sizeIds : [];
+  const rawMetalWeight = Number(variant?.metalWeight || product.specifications?.metalWeight || 0);
+  const adjMetalWeight = roundWeightValue(
+    calculateSizeAdjustedMetalWeight({
+      baseMetalWeight: rawMetalWeight,
+      selectedSize,
+      sizeList,
+      product,
+    })
+  );
+  const weightMult = rawMetalWeight > 0 ? adjMetalWeight / rawMetalWeight : 1;
+
+  const baseLabour = Number(variant?.labourCharge || product.pricing?.baseLabourCharge || 0);
+  const labourCharge = roundCurrency(baseLabour * weightMult);
+  const certificateCharge = Number(product.pricing?.certificateCharge || 0);
+
+  const isColorStone =
+    product.stoneConfigType === 'colorStone' ||
+    (Array.isArray(product.colorStoneRows) && product.colorStoneRows.length > 0) ||
+    variants.some((v) => Number(v.colorStoneWeight || 0) > 0 || Number(v.colorStoneCost || 0) > 0);
+
+  const normQuality = (s) =>
+    String(s || '')
+      .toLowerCase()
+      .replace(/\s*·\s*/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const sideRows = Array.isArray(product.sideDiamondRows) ? product.sideDiamondRows : [];
+  const vColId = String(variant?.diamondColorId?._id || variant?.diamondColorId || '');
+  const vClaId = String(variant?.diamondClarityId?._id || variant?.diamondClarityId || '');
+  const vQ =
+    selectedAttributes?.diamondQuality ||
+    [extractRefIdAndName(variant?.diamondColorId).name, extractRefIdAndName(variant?.diamondClarityId).name]
+      .filter(Boolean)
+      .join(' · ');
+
+  const matchedSideRow =
+    sideRows.find((r) => {
+      const colId = String(r?.diamondColorId?._id || r?.diamondColorId || '');
+      const claId = String(r?.diamondClarityId?._id || r?.diamondClarityId || '');
+      if (vColId && vClaId && colId === vColId && claId === vClaId) return true;
+      const col = extractRefIdAndName(r?.diamondColorId || r?.diamondColor).name;
+      const cla = extractRefIdAndName(r?.diamondClarityId || r?.diamondClarity).name;
+      const rowQ = [col, cla].filter(Boolean).join(' · ');
+      return Boolean(vQ && rowQ && normQuality(rowQ) === normQuality(vQ));
+    }) ||
+    sideRows[0] ||
+    null;
+
+  const hasSplitDiamondCosts =
+    variant?.centerDiamondCost !== undefined || variant?.sideDiamondCost !== undefined;
+  let diamondCost = isColorStone
+    ? Number(variant?.sideDiamondCost || 0)
+    : Number(
+        (hasSplitDiamondCosts
+          ? Number(variant?.centerDiamondCost || 0) + Number(variant?.sideDiamondCost || 0)
+          : variant?.diamondCost) ||
+          variant?.sideDiamondCost ||
+          variant?.centerDiamondCost ||
+          0
+      );
+
+  const selectedCarat = selectedAttributes?.caratWeight;
+  const diamondCarat = roundWeightValue(
+    isColorStone
+      ? Number(variant?.sideDiamondWeight || matchedSideRow?.caratWeight || 0)
+      : Number(
+          Number(variant?.centerDiamondWeight || 0) + Number(variant?.sideDiamondWeight || 0) ||
+            variant?.caratWeight ||
+            selectedCarat ||
+            matchedSideRow?.caratWeight ||
+            0
+        )
+  );
+
+  if (!isColorStone && !diamondCost && matchedSideRow) {
+    const rate = Number(matchedSideRow.priceINR || 0);
+    const wt = Number(matchedSideRow.caratWeight || diamondCarat || 0);
+    if (rate > 0 && wt > 0) {
+      diamondCost = roundCurrency(rate * wt);
+    }
+  }
+
+  const colorStoneCost = Number(variant?.colorStoneCost || 0);
+  const sideColorStoneCost = Number(variant?.sideColorStoneCost || 0);
+  const totalStoneCost = isColorStone
+    ? diamondCost + colorStoneCost + sideColorStoneCost
+    : diamondCost + sideColorStoneCost;
+
+  const metalRate = Number(variant?.metalRate || product.pricing?.metalRate || 0);
+  const baseMetalCost = Math.max(0, baseSubtotal - (totalStoneCost + baseLabour + certificateCharge));
+  const effectiveRate =
+    metalRate > 0 ? metalRate : rawMetalWeight > 0 ? baseMetalCost / rawMetalWeight : 0;
+  const metalCost =
+    adjMetalWeight !== rawMetalWeight && effectiveRate > 0
+      ? roundCurrency(adjMetalWeight * effectiveRate)
+      : roundCurrency(Number(variant?.metalCost || product.ornate?.goldAmt) || baseMetalCost);
+
+  const subtotal = roundCurrency(metalCost + totalStoneCost + labourCharge + certificateCharge);
+  const gstAmount = roundCurrency(subtotal * gstPct);
+  const finalPrice = roundCurrency(subtotal + gstAmount);
+
+  return {
+    unitPrice: finalPrice > 0 ? finalPrice : roundCurrency(baseFinal),
+    variant,
+    sku: resolvedSku,
+  };
+};
+
 module.exports = {
   withColorStatuses,
   sanitizeColorImages,
@@ -1877,6 +2220,7 @@ module.exports = {
   parsePriceRangeTokens,
   buildPriceRangeConditions,
   getProductPopulateOptions,
+  getPricingPopulateOptions,
   extractSizeChart,
   formatSizeChart,
   normalizeStoneConfig,
@@ -1885,4 +2229,8 @@ module.exports = {
   enrichProductWithGroupMeta,
   mergeDemoMetrics,
   resolveUpdateSlugs,
+  roundCurrency,
+  calculateSizeAdjustedMetalWeight,
+  resolveSelectedProductVariant,
+  resolveAuthoritativeProductPrice,
 };

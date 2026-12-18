@@ -5,18 +5,17 @@ const Wishlist = require('../wishlist/wishlist.model');
 const Order = require('../order/order.model');
 const Return = require('../return/return.model');
 const ApiError = require('../../utils/ApiError');
+const {
+  getPricingPopulateOptions,
+  resolveAuthoritativeProductPrice,
+  roundCurrency,
+} = require('../product/product.utils');
 
 const cartPopulateOptions = [
   {
     path: 'items.refId',
-    select: 'basicInfo.title basicInfo.slug basicInfo.sku pricing.mrp pricing.salePrice pricing.calculatedPrice pricing.ornatePrice price rate colorImages.images.url ornate.ornateImages.url images.url image.url categoryIds productType carat colorId clarityId shapeId typeId',
-    populate: [
-      { path: 'categoryIds', select: 'name' },
-      { path: 'colorId', select: 'name' },
-      { path: 'clarityId', select: 'name' },
-      { path: 'shapeId', select: 'name' },
-      { path: 'typeId', select: 'name' },
-    ],
+    select: 'basicInfo.title basicInfo.slug basicInfo.sku pricing price rate specifications stoneConfigType variants sideDiamondRows colorStoneRows sizeIds metalPurityIds metalColorIds colorImages.images.url ornate images.url image.url categoryIds productType isOrnate carat colorId clarityId shapeId typeId',
+    populate: getPricingPopulateOptions(),
   },
 ];
 
@@ -55,90 +54,103 @@ class CartService {
       };
     }
 
-    const items = cart.items || [];
-    const totalItems = items.length;
-    const subtotal = items.reduce(
-      (sum, item) => sum + (Number(item.price) || 0) * (Number(item.quantity) || 1),
-      0
+    const rawItems = cart.items || [];
+    const totalItems = rawItems.length;
+
+    const formattedItems = rawItems.map((item) => {
+      const doc = item.refId && typeof item.refId === 'object' ? item.refId : null;
+      const itemType = 'product';
+      const refId = doc?._id || item.refId;
+      const title = doc?.basicInfo?.title || '';
+      const firstImg =
+        doc?.colorImages?.[0]?.images?.[0] ||
+        doc?.ornate?.ornateImages?.[0] ||
+        doc?.images?.[0] ||
+        doc?.image;
+      const image = typeof firstImg === 'string' ? firstImg : firstImg?.url || '';
+      const category = doc?.categoryIds?.[0]?.name || '';
+      const originalPrice = doc?.pricing?.mrp || null;
+
+      const sa = item.selectedAttributes;
+      const metalPurity = getAttrString(sa?.metalPurity);
+      const metalColor = getAttrString(sa?.metalColor);
+      const diamondType = getAttrString(sa?.diamondType) || doc?.typeId?.name || '';
+      const diamondShape = getAttrString(sa?.diamondShape) || doc?.shapeId?.name || '';
+      const diamondClarity = getAttrString(sa?.diamondClarity) || doc?.clarityId?.name || '';
+      const diamondColor = getAttrString(sa?.diamondColor) || doc?.colorId?.name || '';
+      const sizeVal = getAttrString(sa?.size) || (typeof sa?.sizeRange === 'string' ? sa.sizeRange : '') || item.selectedSize || '';
+      const caratWeight = sa?.caratWeight != null
+        ? Number(sa.caratWeight)
+        : (doc?.carat != null ? Number(doc.carat) : null);
+
+      const pPurity = (metalPurity || '').replace(/\s*gold$/i, '').trim();
+      const selectedMetal = item.selectedMetal || (pPurity && metalColor ? `${pPurity} ${metalColor}` : [metalPurity, metalColor].filter(Boolean).join(' '));
+      const qty = Math.max(1, Number(item.quantity) || 1);
+
+      const hasDiamondSpecs = Boolean(
+        diamondType || diamondShape || diamondClarity || diamondColor || caratWeight != null
+      );
+      const selectedAttributes = (sa || hasDiamondSpecs) ? {
+        metalPurity,
+        metalColor,
+        diamondType,
+        diamondShape,
+        diamondClarity,
+        diamondColor,
+        caratWeight,
+        size: sizeVal,
+        sizeRange: sa?.sizeRange || null,
+      } : undefined;
+
+      const authoritative = doc
+        ? resolveAuthoritativeProductPrice(doc, {
+            selectedAttributes: sa || selectedAttributes,
+            selectedSize: item.selectedSize || sizeVal || sa?.size || '',
+          })
+        : null;
+      const unitPrice = authoritative && authoritative.unitPrice > 0
+        ? authoritative.unitPrice
+        : roundCurrency(item.price);
+      const sku = authoritative?.sku || doc?.basicInfo?.sku || '';
+      const itemTotal = roundCurrency(unitPrice * qty);
+
+      const slug =
+        doc?.basicInfo?.slug ||
+        (title ? title.toLowerCase().trim().replace(/[^a-z0-9]+/gi, '-').replace(/^-+|-+$/g, '') : '');
+
+      return {
+        _id: item._id || refId,
+        id: refId,
+        refId,
+        itemType,
+        ...(doc?.productType ? { productType: doc.productType } : {}),
+        title,
+        sku,
+        slug,
+        price: unitPrice,
+        totalItemPrice: itemTotal,
+        originalPrice,
+        image,
+        category,
+        quantity: qty,
+        selectedMetal,
+        selectedSize: sizeVal || '',
+        selectedAttributes,
+        addedAt: item.addedAt,
+      };
+    });
+
+    const subtotal = roundCurrency(
+      formattedItems.reduce((sum, item) => sum + (Number(item.totalItemPrice) || 0), 0)
     );
     const shipping = subtotal > 5000 || subtotal === 0 ? 0 : 250;
     const tax = Math.round(subtotal * 0.03); // 3% GST on fine jewellery in India
-    const total = subtotal + shipping + tax;
+    const total = roundCurrency(subtotal + shipping + tax);
 
     return {
       cartId: cart._id,
       userId: cart.userId,
-      items: items.map((item) => {
-        const doc = item.refId && typeof item.refId === 'object' ? item.refId : null;
-        const itemType = 'product';
-        const refId = doc?._id || item.refId;
-        const title = doc?.basicInfo?.title || '';
-        const sku = doc?.basicInfo?.sku || '';
-        const firstImg =
-          doc?.colorImages?.[0]?.images?.[0] ||
-          doc?.ornate?.ornateImages?.[0] ||
-          doc?.images?.[0] ||
-          doc?.image;
-        const image = typeof firstImg === 'string' ? firstImg : firstImg?.url || '';
-        const category = doc?.categoryIds?.[0]?.name || '';
-        const originalPrice = doc?.pricing?.mrp || null;
-
-        const sa = item.selectedAttributes;
-        const metalPurity = getAttrString(sa?.metalPurity);
-        const metalColor = getAttrString(sa?.metalColor);
-        const diamondType = getAttrString(sa?.diamondType) || doc?.typeId?.name || '';
-        const diamondShape = getAttrString(sa?.diamondShape) || doc?.shapeId?.name || '';
-        const diamondClarity = getAttrString(sa?.diamondClarity) || doc?.clarityId?.name || '';
-        const diamondColor = getAttrString(sa?.diamondColor) || doc?.colorId?.name || '';
-        const sizeVal = getAttrString(sa?.size) || (typeof sa?.sizeRange === 'string' ? sa.sizeRange : '');
-        const caratWeight = sa?.caratWeight != null
-          ? Number(sa.caratWeight)
-          : (doc?.carat != null ? Number(doc.carat) : null);
-
-        const pPurity = (metalPurity || '').replace(/\s*gold$/i, '').trim();
-        const selectedMetal = item.selectedMetal || (pPurity && metalColor ? `${pPurity} ${metalColor}` : [metalPurity, metalColor].filter(Boolean).join(' '));
-        const itemTotal = Number(item.totalItemPrice) || ((Number(item.price) || 0) * (Number(item.quantity) || 1));
-
-        const hasDiamondSpecs = Boolean(
-          diamondType || diamondShape || diamondClarity || diamondColor || caratWeight != null
-        );
-        const selectedAttributes = (sa || hasDiamondSpecs) ? {
-          metalPurity,
-          metalColor,
-          diamondType,
-          diamondShape,
-          diamondClarity,
-          diamondColor,
-          caratWeight,
-          size: sizeVal,
-          sizeRange: sa?.sizeRange || null,
-        } : undefined;
-
-        const slug =
-          doc?.basicInfo?.slug ||
-          (title ? title.toLowerCase().trim().replace(/[^a-z0-9]+/gi, '-').replace(/^-+|-+$/g, '') : '');
-
-        return {
-          _id: item._id || refId,
-          id: refId,
-          refId,
-          itemType,
-          ...(doc?.productType ? { productType: doc.productType } : {}),
-          title,
-          sku,
-          slug,
-          price: item.price,
-          totalItemPrice: itemTotal,
-          originalPrice,
-          image,
-          category,
-          quantity: item.quantity,
-          selectedMetal,
-          selectedSize: sizeVal || '',
-          selectedAttributes,
-          addedAt: item.addedAt,
-        };
-      }),
+      items: formattedItems,
       totalItems,
       subtotal,
       shipping,
@@ -161,9 +173,20 @@ class CartService {
         hasDuplicates = true;
         const existing = map.get(refKey);
         existing.quantity += (Number(item.quantity) || 1);
-        existing.price = item.price || existing.price;
-        existing.totalItemPrice = (Number(existing.price) || 0) * existing.quantity;
         if (item.selectedAttributes) existing.selectedAttributes = item.selectedAttributes;
+        if (item.selectedSize) existing.selectedSize = item.selectedSize;
+        if (item.selectedMetal) existing.selectedMetal = item.selectedMetal;
+        const doc = item.refId && typeof item.refId === 'object' ? item.refId : (existing.refId && typeof existing.refId === 'object' ? existing.refId : null);
+        const authoritative = doc
+          ? resolveAuthoritativeProductPrice(doc, {
+              selectedAttributes: existing.selectedAttributes,
+              selectedSize: existing.selectedSize,
+            })
+          : null;
+        if (authoritative && authoritative.unitPrice > 0) {
+          existing.price = authoritative.unitPrice;
+        }
+        existing.totalItemPrice = roundCurrency((Number(existing.price) || 0) * existing.quantity);
       } else {
         map.set(refKey, item);
       }
@@ -201,8 +224,6 @@ class CartService {
     refId,
     itemType = 'product',
     quantity = 1,
-    price,
-    totalItemPrice,
     selectedMetal,
     selectedSize,
     selectedAttributes,
@@ -217,21 +238,15 @@ class CartService {
     const parsedQty = Math.max(1, parseInt(quantity, 10) || 1);
     const resolvedItemType = 'product';
 
-    const found = await Product.findById(rawRefId)
-      .populate('colorId clarityId shapeId typeId', 'name')
+    const found = await Product.findOne({ _id: rawRefId, 'meta.deletedAt': null })
+      .populate(getPricingPopulateOptions())
       .lean();
     if (!found) {
       if (throwOnInvalid) throw new ApiError(404, 'Product not found');
       return false;
     }
 
-    // Resolve price & item total
-    const resolvedPrice = Number(
-      price ?? found?.pricing?.salePrice ?? found?.price ?? found?.pricing?.mrp ?? 0
-    );
-    const resolvedTotal = Number(totalItemPrice ?? resolvedPrice * parsedQty);
-
-    // Resolve & normalize selected attributes
+    // Resolve & normalize selected attributes before pricing so variant and size rules match DB records
     let resolvedAttributes = null;
     if (selectedAttributes && typeof selectedAttributes === 'object') {
       const hasValues = Object.values(selectedAttributes).some(
@@ -286,6 +301,16 @@ class CartService {
       typeof resolvedAttributes?.size === 'string' ? resolvedAttributes.size : (resolvedAttributes?.sizeRange || '')
     );
 
+    const { unitPrice: resolvedPrice } = resolveAuthoritativeProductPrice(found, {
+      selectedAttributes: resolvedAttributes,
+      selectedSize: resolvedSelectedSize || resolvedAttributes?.size || '',
+    });
+    if (resolvedPrice <= 0) {
+      if (throwOnInvalid) throw new ApiError(400, 'Product price is unavailable');
+      return false;
+    }
+    const resolvedTotal = roundCurrency(resolvedPrice * parsedQty);
+
     // Merge if same item already exists in cart, else push new item
     const existingIndex = cart.items.findIndex((item) => {
       const itemRefId = item.refId?._id || item.refId;
@@ -293,12 +318,12 @@ class CartService {
     });
 
     if (existingIndex > -1) {
+      const nextQty = cart.items[existingIndex].quantity + parsedQty;
       cart.items[existingIndex].itemType = resolvedItemType;
       cart.items[existingIndex].refId = rawRefId;
-      cart.items[existingIndex].quantity += parsedQty;
+      cart.items[existingIndex].quantity = nextQty;
       cart.items[existingIndex].price = resolvedPrice;
-      cart.items[existingIndex].totalItemPrice =
-        (Number(resolvedPrice) || Number(cart.items[existingIndex].price) || 0) * cart.items[existingIndex].quantity;
+      cart.items[existingIndex].totalItemPrice = roundCurrency(resolvedPrice * nextQty);
       if (resolvedAttributes) {
         cart.items[existingIndex].selectedAttributes = resolvedAttributes;
       }
@@ -347,8 +372,6 @@ class CartService {
           refId,
           itemType: 'product',
           quantity: item.quantity,
-          price: item.price,
-          totalItemPrice: item.totalItemPrice,
           selectedMetal: item.selectedMetal,
           selectedSize: item.selectedSize,
           selectedAttributes: item.selectedAttributes,
@@ -371,8 +394,6 @@ class CartService {
     refId,
     itemType = 'product',
     quantity = 1,
-    price,
-    totalItemPrice,
     selectedMetal,
     selectedSize,
     selectedAttributes,
@@ -391,8 +412,6 @@ class CartService {
       refId,
       itemType,
       quantity,
-      price,
-      totalItemPrice,
       selectedMetal,
       selectedSize,
       selectedAttributes,
@@ -427,8 +446,23 @@ class CartService {
     if (newQty <= 0) {
       cart.items.splice(index, 1);
     } else {
-      cart.items[index].quantity = newQty;
-      cart.items[index].totalItemPrice = (Number(cart.items[index].price) || 0) * newQty;
+      const targetItem = cart.items[index];
+      const dbProduct = await Product.findOne({ _id: refIdStr, 'meta.deletedAt': null })
+        .populate(getPricingPopulateOptions())
+        .lean();
+      if (!dbProduct) {
+        throw new ApiError(404, 'Product not found');
+      }
+      const { unitPrice } = resolveAuthoritativeProductPrice(dbProduct, {
+        selectedAttributes: targetItem.selectedAttributes,
+        selectedSize: targetItem.selectedSize,
+      });
+      if (unitPrice <= 0) {
+        throw new ApiError(400, 'Product price is unavailable');
+      }
+      targetItem.quantity = newQty;
+      targetItem.price = unitPrice;
+      targetItem.totalItemPrice = roundCurrency(unitPrice * newQty);
     }
 
     await cart.save();

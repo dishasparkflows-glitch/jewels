@@ -3,6 +3,11 @@ const mongoose = require('mongoose');
 const Setting = require('../setting/setting.model');
 const ApiError = require('../../utils/ApiError');
 const { JWT, ROLES } = require('../../config/constants');
+const {
+  getPricingPopulateOptions,
+  resolveAuthoritativeProductPrice,
+  roundCurrency,
+} = require('../product/product.utils');
 
 // ------------------------------- generate order number ----------------------------
 async function generateOrderNumber() {
@@ -27,61 +32,81 @@ async function resolvePaymentProvider(requestedProvider) {
 
 // ------------------------------- format order items ----------------------------
 async function formatOrderItems(items = []) {
+  if (!Array.isArray(items) || items.length === 0) return [];
   const Product = mongoose.model('Product');
 
-  // Extract all valid ref IDs to query in DB
-  const itemIds = items
-    .map((item) => {
-      const rawId = item.refId?._id || item.refId || item.productId?._id || item.productId || item.id || item._id;
-      return mongoose.isValidObjectId(rawId) ? String(rawId) : null;
-    })
-    .filter(Boolean);
-
-  const productMap = new Map();
-  if (itemIds.length > 0) {
-    try {
-      const prods = await Product.find({ _id: { $in: itemIds } }).select('basicInfo pricing').lean();
-      prods.forEach((p) => productMap.set(String(p._id), p));
-    } catch (err) {
-      console.warn('Failed to fetch products for SKU fallback in order items:', err.message);
+  // Resolve and validate every product reference ID before loading DB prices
+  const resolvedRefs = items.map((item) => {
+    const rawRefId =
+      item?.refId?._id ||
+      item?.refId ||
+      item?.productId?._id ||
+      item?.productId ||
+      item?.id ||
+      item?._id;
+    if (!rawRefId || !mongoose.isValidObjectId(rawRefId)) {
+      throw new ApiError(400, 'Invalid product reference in order items');
     }
-  }
+    return String(rawRefId);
+  });
 
-  return items.map((item) => {
-    const qty = Math.max(1, Number(item.quantity) || 1);
-    const price = Number(item.price) || 0;
-    const rawRefId = item.refId?._id || item.refId || item.productId?._id || item.productId || item.id || item._id;
-    const dbProduct = productMap.get(String(rawRefId || ''));
+  const uniqueIds = [...new Set(resolvedRefs)];
+  const prods = await Product.find({
+    _id: { $in: uniqueIds },
+    'meta.deletedAt': null,
+  })
+    .populate(getPricingPopulateOptions())
+    .lean();
 
-    const refDoc = typeof item.refId === 'object' ? item.refId : null;
-    const resolvedSku =
-      item.sku ||
-      refDoc?.sku ||
-      refDoc?.basicInfo?.sku ||
-      dbProduct?.basicInfo?.sku ||
+  const productMap = new Map(prods.map((p) => [String(p._id), p]));
+
+  return items.map((item, idx) => {
+    const rawRefId = resolvedRefs[idx];
+    const dbProduct = productMap.get(rawRefId);
+    if (!dbProduct) {
+      throw new ApiError(400, 'One or more ordered products were not found or are no longer available');
+    }
+
+    const qty = Math.max(1, parseInt(item.quantity, 10) || 1);
+    const selectedSize =
+      item.selectedSize ||
+      (typeof item.selectedAttributes?.size === 'string'
+        ? item.selectedAttributes.size
+        : item.selectedAttributes?.sizeRange) ||
+      item.selectedAttributes?.size ||
       '';
 
-    const resolvedTitle =
-      item.title ||
-      refDoc?.title ||
-      refDoc?.basicInfo?.title ||
-      dbProduct?.basicInfo?.title ||
-      '';
+    const { unitPrice, sku: authoritativeSku } = resolveAuthoritativeProductPrice(dbProduct, {
+      selectedAttributes: item.selectedAttributes,
+      selectedSize,
+    });
+
+    if (!Number.isFinite(unitPrice) || unitPrice <= 0) {
+      throw new ApiError(
+        400,
+        `Pricing is unavailable for product "${dbProduct.basicInfo?.title || rawRefId}"`
+      );
+    }
+
+    const resolvedTitle = dbProduct.basicInfo?.title || item.title || '';
+    const resolvedSku = authoritativeSku || dbProduct.basicInfo?.sku || item.sku || '';
 
     return {
       itemType: 'product',
-      refId: rawRefId,
+      refId: dbProduct._id || rawRefId,
       title: resolvedTitle,
       sku: resolvedSku,
-      price,
+      price: unitPrice,
       quantity: qty,
-      totalItemPrice:
-        item.totalItemPrice !== undefined
-          ? Number(item.totalItemPrice)
-          : price * qty,
+      totalItemPrice: roundCurrency(unitPrice * qty),
       selectedMetal: item.selectedMetal || '',
-      selectedSize: item.selectedSize || '',
-      selectedAttributes: item.selectedAttributes || null
+      selectedSize:
+        typeof item.selectedSize === 'string'
+          ? item.selectedSize
+          : typeof selectedSize === 'string'
+            ? selectedSize
+            : '',
+      selectedAttributes: item.selectedAttributes || null,
     };
   });
 }
@@ -113,9 +138,8 @@ function mapCartItemsToOrderItems(cartItems = []) {
 
 // ------------------------------- calculate order subtotal ----------------------------
 function calculateOrderSubtotal(items = []) {
-  return items.reduce(
-    (acc, curr) => acc + (Number(curr.totalItemPrice) || 0),
-    0
+  return roundCurrency(
+    items.reduce((acc, curr) => acc + (Number(curr.totalItemPrice) || 0), 0)
   );
 }
 

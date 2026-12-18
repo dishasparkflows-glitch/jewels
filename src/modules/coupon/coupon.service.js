@@ -4,6 +4,11 @@ const { escapeRegex } = require('../../utils/string');
 const ApiError = require('../../utils/ApiError');
 const { assertNotReferenced } = require('../../utils/referenceCheck');
 const { getPagination, getPaginationMeta } = require('../../utils/pagination');
+const {
+  getPricingPopulateOptions,
+  resolveAuthoritativeProductPrice,
+  roundCurrency,
+} = require('../product/product.utils');
 
 function normalizeCouponScopeFields(data) {
   if (!data || typeof data !== 'object') return;
@@ -189,59 +194,88 @@ class CouponService {
       throw new ApiError(400, 'This coupon has reached its maximum usage limit');
     }
 
-    const totalAmount = Number(cartAmount) || 0;
+    const cartItems = Array.isArray(items) ? items : [];
     const targetCategoryId = coupon.categoryId ? String(coupon.categoryId) : '';
     const targetMenuItemIds = Array.isArray(coupon.menuItemIds)
       ? coupon.menuItemIds.map((id) => String(id)).filter(Boolean)
       : [];
     const hasScopeRestriction = Boolean(targetCategoryId || targetMenuItemIds.length > 0);
 
+    if (hasScopeRestriction && cartItems.length === 0) {
+      throw new ApiError(400, 'This coupon is restricted to specific categories or menu items');
+    }
+
+    let totalAmount = roundCurrency(cartAmount);
     let eligibleAmount = totalAmount;
-    if (hasScopeRestriction) {
-      const cartItems = Array.isArray(items) ? items : [];
-      if (cartItems.length === 0) {
-        throw new ApiError(400, 'This coupon is restricted to specific categories or menu items');
+
+    if (cartItems.length > 0) {
+      const itemProductIds = cartItems.map(extractCartItemProductId);
+      if (itemProductIds.some((id) => !id)) {
+        throw new ApiError(400, 'Invalid product reference in bag items');
       }
 
-      const itemProductIds = [...new Set(cartItems.map(extractCartItemProductId).filter(Boolean))];
+      const uniqueIds = [...new Set(itemProductIds)];
       const Product = mongoose.model('Product');
-      const products = itemProductIds.length
-        ? await Product.find({ _id: { $in: itemProductIds } })
-            .select('_id categoryIds menuItemIds')
-            .lean()
-        : [];
+      const products = await Product.find({
+        _id: { $in: uniqueIds },
+        'meta.deletedAt': null,
+      })
+        .populate(getPricingPopulateOptions())
+        .lean();
       const productMap = new Map(products.map((p) => [String(p._id), p]));
-      const menuSet = new Set(targetMenuItemIds);
 
-      const matchedItems = cartItems.filter((item) => {
-        const pid = extractCartItemProductId(item);
-        const prod = productMap.get(pid);
-        if (!prod) return false;
-        const prodCategoryIds = Array.isArray(prod.categoryIds)
-          ? prod.categoryIds.map((id) => String(id))
-          : [];
-        const prodMenuItemIds = Array.isArray(prod.menuItemIds)
-          ? prod.menuItemIds.map((id) => String(id))
-          : [];
-        const categoryMatches = !targetCategoryId || prodCategoryIds.includes(targetCategoryId);
-        const menuItemMatches =
-          menuSet.size === 0 || prodMenuItemIds.some((id) => menuSet.has(id));
-        return categoryMatches && menuItemMatches;
+      const pricedItems = cartItems.map((item, idx) => {
+        const prod = productMap.get(itemProductIds[idx]);
+        if (!prod) {
+          throw new ApiError(400, 'One or more products in your bag are no longer available');
+        }
+        const qty = Math.max(1, parseInt(item.quantity, 10) || 1);
+        const selectedSize =
+          item.selectedSize ||
+          (typeof item.selectedAttributes?.size === 'string'
+            ? item.selectedAttributes.size
+            : item.selectedAttributes?.sizeRange) ||
+          item.selectedAttributes?.size ||
+          '';
+        const { unitPrice } = resolveAuthoritativeProductPrice(prod, {
+          selectedAttributes: item.selectedAttributes,
+          selectedSize,
+        });
+        if (!Number.isFinite(unitPrice) || unitPrice <= 0) {
+          throw new ApiError(400, 'Product price is unavailable');
+        }
+        return { prod, lineTotal: roundCurrency(unitPrice * qty) };
       });
 
-      if (matchedItems.length === 0) {
-        throw new ApiError(400, 'This coupon does not apply to the items in your bag');
-      }
+      totalAmount = roundCurrency(
+        pricedItems.reduce((sum, entry) => sum + entry.lineTotal, 0)
+      );
 
-      const computedEligible = matchedItems.reduce((sum, item) => {
-        const qty = Math.max(1, Number(item.quantity) || 1);
-        const lineTotal =
-          item.totalItemPrice !== undefined && item.totalItemPrice !== null
-            ? Number(item.totalItemPrice) || 0
-            : (Number(item.price) || 0) * qty;
-        return sum + lineTotal;
-      }, 0);
-      eligibleAmount = totalAmount > 0 ? Math.min(totalAmount, computedEligible) : computedEligible;
+      if (hasScopeRestriction) {
+        const menuSet = new Set(targetMenuItemIds);
+        const matchedEntries = pricedItems.filter(({ prod }) => {
+          const prodCategoryIds = Array.isArray(prod.categoryIds)
+            ? prod.categoryIds.map((cat) => String(cat?._id || cat))
+            : [];
+          const prodMenuItemIds = Array.isArray(prod.menuItemIds)
+            ? prod.menuItemIds.map((id) => String(id?._id || id))
+            : [];
+          const categoryMatches = !targetCategoryId || prodCategoryIds.includes(targetCategoryId);
+          const menuItemMatches =
+            menuSet.size === 0 || prodMenuItemIds.some((id) => menuSet.has(id));
+          return categoryMatches && menuItemMatches;
+        });
+
+        if (matchedEntries.length === 0) {
+          throw new ApiError(400, 'This coupon does not apply to the items in your bag');
+        }
+
+        eligibleAmount = roundCurrency(
+          matchedEntries.reduce((sum, entry) => sum + entry.lineTotal, 0)
+        );
+      } else {
+        eligibleAmount = totalAmount;
+      }
     }
 
     const baseAmount = hasScopeRestriction ? eligibleAmount : totalAmount;

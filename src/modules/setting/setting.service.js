@@ -1,4 +1,6 @@
+const mongoose = require('mongoose');
 const Setting = require('./setting.model');
+const Frontend = require('../frontend/frontend.model');
 const topAnnouncementService = require('../topAnnouncement/topAnnouncement.service');
 const env = require('../../config/env');
 const ApiError = require('../../utils/ApiError');
@@ -13,7 +15,96 @@ const { invalidateTenantCredentialsCache } = require('../../utils/tenantCredenti
 const { invalidateShiprocketToken } = require('../logistics/providers/shiprocketToken.service');
 
 const STOREFRONT_SETTING_FIELDS =
-  '-_id selectedFrontend seasonalEffect businessDetails.companyName businessDetails.emailAddress businessDetails.mobileNumber businessDetails.storeAddress businessDetails.playStoreUrl businessDetails.appStoreUrl businessDetails.googleReviewUrl businessDetails.trustpilotReviewUrl businessDetails.manufacturer businessDetails.countryOfOrigin logoImage.url mobileLogoImage.url certificateImage.url loginModalImage.url trustBadges.title trustBadges.image.url trustBadges.order themeColors socialProof socialMedia topAnnouncement featureFlags featuredIn happyClients footerLinks footerConfig brandVision';
+  '-_id selectedFrontend selectedFrontendId seasonalEffect businessDetails.companyName businessDetails.emailAddress businessDetails.mobileNumber businessDetails.storeAddress businessDetails.playStoreUrl businessDetails.appStoreUrl businessDetails.googleReviewUrl businessDetails.trustpilotReviewUrl businessDetails.manufacturer businessDetails.countryOfOrigin logoImage.url mobileLogoImage.url certificateImage.url loginModalImage.url trustBadges.title trustBadges.image.url trustBadges.order themeColors frontendConfigs socialProof socialMedia topAnnouncement featureFlags featuredIn happyClients footerLinks footerConfig brandVision';
+
+const THEME_COLOR_KEYS = [
+  'topBarBgColor',
+  'topBarTextColor',
+  'headerBgColor',
+  'headerTextColor',
+  'navBgColor',
+  'navTextColor',
+  'megaMenuBgColor',
+  'megaMenuTextColor',
+  'couponBgColor',
+  'couponTextColor',
+  'footerBgColor',
+  'footerTextColor',
+  'homeBgColor',
+  'homeTextColor',
+  'primaryAccentBgColor',
+  'primaryAccentTextColor',
+  'sectionBgColor',
+  'sectionTextColor',
+];
+
+function toValidObjectId(val) {
+  if (!val) return null;
+  const raw = typeof val === 'object' && val._id ? val._id : val;
+  const str = String(raw).trim();
+  return mongoose.Types.ObjectId.isValid(str) ? new mongoose.Types.ObjectId(str) : null;
+}
+
+function pickThemeColorValues(src = {}) {
+  const out = {};
+  THEME_COLOR_KEYS.forEach((key) => {
+    if (typeof src?.[key] === 'string' && src[key].trim()) {
+      out[key] = src[key].trim();
+    }
+  });
+  return out;
+}
+
+async function resolveFrontendMeta({ frontendId, frontendKey } = {}) {
+  let resolvedId = toValidObjectId(frontendId);
+  let resolvedKey = typeof frontendKey === 'string' ? frontendKey.trim().toLowerCase() : '';
+  try {
+    if (resolvedId && !resolvedKey) {
+      const doc = await Frontend.findById(resolvedId).select('_id key').lean();
+      if (doc?.key) resolvedKey = doc.key;
+    } else if (!resolvedId && resolvedKey) {
+      const doc = await Frontend.findOne({ key: resolvedKey }).select('_id key').lean();
+      if (doc?._id) resolvedId = doc._id;
+    }
+  } catch {
+    // Master frontends lookup is optional inside tenant contexts
+  }
+  return {
+    frontendId: resolvedId,
+    frontendKey: resolvedKey,
+  };
+}
+
+function sanitizeFrontendConfigEntry(entry = {}) {
+  return {
+    frontendId: toValidObjectId(entry.frontendId),
+    frontendKey: typeof entry.frontendKey === 'string' ? entry.frontendKey.trim().toLowerCase() : '',
+    ...pickThemeColorValues(entry),
+  };
+}
+
+function upsertFrontendConfig(list = [], activeEntry = {}) {
+  const normalized = (Array.isArray(list) ? list : [])
+    .map(sanitizeFrontendConfigEntry)
+    .filter((item) => item.frontendId || item.frontendKey);
+
+  const next = sanitizeFrontendConfigEntry(activeEntry);
+  if (!next.frontendId && !next.frontendKey) return normalized;
+
+  const matchIdx = normalized.findIndex((item) => {
+    if (next.frontendId && item.frontendId) {
+      return String(item.frontendId) === String(next.frontendId);
+    }
+    return next.frontendKey && item.frontendKey === next.frontendKey;
+  });
+
+  if (matchIdx >= 0) {
+    normalized[matchIdx] = { ...normalized[matchIdx], ...next };
+  } else {
+    normalized.push(next);
+  }
+  return normalized;
+}
 
 const DEFAULT_BRAND_VISION = {
   isEnabled: true,
@@ -488,6 +579,66 @@ class SettingService {
     }
 
     let settings = await Setting.findOne({ 'meta.deletedAt': null });
+
+    const hasThemePayload = Boolean(
+      data?.themeColors ||
+      data?.selectedFrontend ||
+      data?.selectedFrontendId !== undefined ||
+      Array.isArray(data?.frontendConfigs)
+    );
+
+    if (hasThemePayload) {
+      const existingThemeColors = settings?.themeColors?.toObject
+        ? settings.themeColors.toObject()
+        : (settings?.themeColors || {});
+
+      const requestedFrontendId =
+        data.themeColors?.frontendId ??
+        data.selectedFrontendId ??
+        existingThemeColors.frontendId ??
+        settings?.selectedFrontendId;
+      const requestedFrontendKey =
+        data.themeColors?.frontendKey ??
+        data.selectedFrontend ??
+        existingThemeColors.frontendKey ??
+        settings?.selectedFrontend ??
+        'frontend-a';
+
+      const { frontendId: resolvedFrontendId, frontendKey: resolvedKey } = await resolveFrontendMeta({
+        frontendId: requestedFrontendId,
+        frontendKey: requestedFrontendKey,
+      });
+
+      const finalFrontendKey = resolvedKey || String(requestedFrontendKey || 'frontend-a').trim().toLowerCase();
+      data.selectedFrontend = finalFrontendKey;
+      data.selectedFrontendId = resolvedFrontendId;
+
+      if (data.themeColors && typeof data.themeColors === 'object') {
+        data.themeColors = {
+          ...existingThemeColors,
+          ...pickThemeColorValues(data.themeColors),
+          frontendId: resolvedFrontendId,
+          frontendKey: finalFrontendKey,
+        };
+      } else if (resolvedFrontendId || finalFrontendKey) {
+        data.themeColors = {
+          ...existingThemeColors,
+          frontendId: resolvedFrontendId,
+          frontendKey: finalFrontendKey,
+        };
+      }
+
+      const incomingConfigs = Array.isArray(data.frontendConfigs)
+        ? data.frontendConfigs
+        : (Array.isArray(settings?.frontendConfigs) ? settings.frontendConfigs : []);
+
+      data.frontendConfigs = upsertFrontendConfig(incomingConfigs, {
+        ...data.themeColors,
+        frontendId: resolvedFrontendId,
+        frontendKey: finalFrontendKey,
+      });
+    }
+
     if (!settings) {
       if (data.brandVision && typeof data.brandVision === 'object') {
         data.brandVision = normalizeBrandVision(data.brandVision);
@@ -496,6 +647,12 @@ class SettingService {
         ...data,
       });
     } else {
+      if (Array.isArray(data.frontendConfigs)) {
+        settings.frontendConfigs = data.frontendConfigs;
+        settings.markModified('frontendConfigs');
+        delete data.frontendConfigs;
+      }
+
       if (data.brandVision && typeof data.brandVision === 'object') {
         const existingVision = settings.brandVision?.toObject
           ? settings.brandVision.toObject()

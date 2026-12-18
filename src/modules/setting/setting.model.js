@@ -21,6 +21,116 @@ const footerLinkSchema = new mongoose.Schema(
   { _id: false }
 );
 
+const themeColorFields = {
+  topBarBgColor: {
+    type: String,
+    trim: true,
+    default: '#201e1b',
+  },
+  topBarTextColor: {
+    type: String,
+    trim: true,
+    default: '#ffffff',
+  },
+  headerBgColor: {
+    type: String,
+    trim: true,
+    default: '#201e1b',
+  },
+  headerTextColor: {
+    type: String,
+    trim: true,
+    default: '#ffffff',
+  },
+  navBgColor: {
+    type: String,
+    trim: true,
+    default: '#201e1b',
+  },
+  navTextColor: {
+    type: String,
+    trim: true,
+    default: '#d6d3d1',
+  },
+  megaMenuBgColor: {
+    type: String,
+    trim: true,
+    default: '#1c1a19',
+  },
+  megaMenuTextColor: {
+    type: String,
+    trim: true,
+    default: '#e7e5e4',
+  },
+  couponBgColor: {
+    type: String,
+    trim: true,
+    default: '#201e1b',
+  },
+  couponTextColor: {
+    type: String,
+    trim: true,
+    default: '#ffffff',
+  },
+  footerBgColor: {
+    type: String,
+    trim: true,
+    default: '#0f0d0b',
+  },
+  footerTextColor: {
+    type: String,
+    trim: true,
+    default: '#c8b89e',
+  },
+  homeBgColor: {
+    type: String,
+    trim: true,
+    default: '#fbf9f5',
+  },
+  homeTextColor: {
+    type: String,
+    trim: true,
+    default: '#29251f',
+  },
+  primaryAccentBgColor: {
+    type: String,
+    trim: true,
+    default: '#8b6f4e',
+  },
+  primaryAccentTextColor: {
+    type: String,
+    trim: true,
+    default: '#ffffff',
+  },
+  sectionBgColor: {
+    type: String,
+    trim: true,
+    default: '#f4efe6',
+  },
+  sectionTextColor: {
+    type: String,
+    trim: true,
+    default: '#29251f',
+  },
+};
+
+const frontendConfigSchema = new mongoose.Schema(
+  {
+    frontendId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Frontend',
+      default: null,
+    },
+    frontendKey: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    ...themeColorFields,
+  },
+  { _id: false }
+);
+
 const settingSchema = new mongoose.Schema(
   {
     tenantId: {
@@ -162,6 +272,11 @@ const settingSchema = new mongoose.Schema(
       trim: true,
       default: 'frontend-a',
     },
+    selectedFrontendId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Frontend',
+      default: null,
+    },
 
     // Storefront Theme
     currentThemeId: {
@@ -170,68 +285,25 @@ const settingSchema = new mongoose.Schema(
       default: null,
     },
 
-    // theme colors
+    // Active frontend theme configuration & colors
     themeColors: {
-      topBarBgColor: {
+      frontendId: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'Frontend',
+        default: null,
+      },
+      frontendKey: {
         type: String,
         trim: true,
-        default: '#201e1b',
+        default: '',
       },
-      topBarTextColor: {
-        type: String,
-        trim: true,
-        default: '#ffffff',
-      },
-      headerBgColor: {
-        type: String,
-        trim: true,
-        default: '#201e1b',
-      },
-      headerTextColor: {
-        type: String,
-        trim: true,
-        default: '#ffffff',
-      },
-      navBgColor: {
-        type: String,
-        trim: true,
-        default: '#201e1b',
-      },
-      navTextColor: {
-        type: String,
-        trim: true,
-        default: '#d6d3d1',
-      },
-      megaMenuBgColor: {
-        type: String,
-        trim: true,
-        default: '#1c1a19',
-      },
-      megaMenuTextColor: {
-        type: String,
-        trim: true,
-        default: '#e7e5e4',
-      },
-      couponBgColor: {
-        type: String,
-        trim: true,
-        default: '#201e1b',
-      },
-      couponTextColor: {
-        type: String,
-        trim: true,
-        default: '#ffffff',
-      },
-      footerBgColor: {
-        type: String,
-        trim: true,
-        default: '#0f0d0b',
-      },
-      footerTextColor: {
-        type: String,
-        trim: true,
-        default: '#c8b89e',
-      },
+      ...themeColorFields,
+    },
+
+    // Per-frontend saved color configurations keyed by frontendId
+    frontendConfigs: {
+      type: [frontendConfigSchema],
+      default: [],
     },
 
     // Social Proof & Urgency
@@ -243,6 +315,7 @@ const settingSchema = new mongoose.Schema(
       defaultReviewCount: { type: Number, default: 13 },
       defaultRating: { type: Number, default: 5, min: 1, max: 5 },
       trustedClientsCount: { type: String, trim: true, default: '' },
+      liveWatchCount: { type: Boolean, default: true },
     },
 
     // Social Media Links

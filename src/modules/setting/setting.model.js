@@ -121,11 +121,6 @@ const frontendConfigSchema = new mongoose.Schema(
       ref: 'Frontend',
       default: null,
     },
-    frontendKey: {
-      type: String,
-      trim: true,
-      default: '',
-    },
     ...themeColorFields,
   },
   { _id: false }
@@ -266,12 +261,7 @@ const settingSchema = new mongoose.Schema(
       },
     },
 
-    // Active Storefront Frontend Template (e.g. 'frontend-a', 'frontend-c')
-    selectedFrontend: {
-      type: String,
-      trim: true,
-      default: 'frontend-a',
-    },
+    // Active Storefront Frontend Reference
     selectedFrontendId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Frontend',
@@ -291,11 +281,6 @@ const settingSchema = new mongoose.Schema(
         type: mongoose.Schema.Types.ObjectId,
         ref: 'Frontend',
         default: null,
-      },
-      frontendKey: {
-        type: String,
-        trim: true,
-        default: '',
       },
       ...themeColorFields,
     },

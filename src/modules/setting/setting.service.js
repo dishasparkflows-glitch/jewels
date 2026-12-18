@@ -15,7 +15,7 @@ const { invalidateTenantCredentialsCache } = require('../../utils/tenantCredenti
 const { invalidateShiprocketToken } = require('../logistics/providers/shiprocketToken.service');
 
 const STOREFRONT_SETTING_FIELDS =
-  '-_id selectedFrontend selectedFrontendId seasonalEffect businessDetails.companyName businessDetails.emailAddress businessDetails.mobileNumber businessDetails.storeAddress businessDetails.playStoreUrl businessDetails.appStoreUrl businessDetails.googleReviewUrl businessDetails.trustpilotReviewUrl businessDetails.manufacturer businessDetails.countryOfOrigin logoImage.url mobileLogoImage.url certificateImage.url loginModalImage.url trustBadges.title trustBadges.image.url trustBadges.order themeColors frontendConfigs socialProof socialMedia topAnnouncement featureFlags featuredIn happyClients footerLinks footerConfig brandVision';
+  '-_id selectedFrontendId seasonalEffect businessDetails.companyName businessDetails.emailAddress businessDetails.mobileNumber businessDetails.storeAddress businessDetails.playStoreUrl businessDetails.appStoreUrl businessDetails.googleReviewUrl businessDetails.trustpilotReviewUrl businessDetails.manufacturer businessDetails.countryOfOrigin logoImage.url mobileLogoImage.url certificateImage.url loginModalImage.url trustBadges.title trustBadges.image.url trustBadges.order themeColors frontendConfigs socialProof socialMedia topAnnouncement featureFlags featuredIn happyClients footerLinks footerConfig brandVision';
 
 const THEME_COLOR_KEYS = [
   'topBarBgColor',
@@ -55,30 +55,9 @@ function pickThemeColorValues(src = {}) {
   return out;
 }
 
-async function resolveFrontendMeta({ frontendId, frontendKey } = {}) {
-  let resolvedId = toValidObjectId(frontendId);
-  let resolvedKey = typeof frontendKey === 'string' ? frontendKey.trim().toLowerCase() : '';
-  try {
-    if (resolvedId && !resolvedKey) {
-      const doc = await Frontend.findById(resolvedId).select('_id key').lean();
-      if (doc?.key) resolvedKey = doc.key;
-    } else if (!resolvedId && resolvedKey) {
-      const doc = await Frontend.findOne({ key: resolvedKey }).select('_id key').lean();
-      if (doc?._id) resolvedId = doc._id;
-    }
-  } catch {
-    // Master frontends lookup is optional inside tenant contexts
-  }
-  return {
-    frontendId: resolvedId,
-    frontendKey: resolvedKey,
-  };
-}
-
 function sanitizeFrontendConfigEntry(entry = {}) {
   return {
     frontendId: toValidObjectId(entry.frontendId),
-    frontendKey: typeof entry.frontendKey === 'string' ? entry.frontendKey.trim().toLowerCase() : '',
     ...pickThemeColorValues(entry),
   };
 }
@@ -86,24 +65,65 @@ function sanitizeFrontendConfigEntry(entry = {}) {
 function upsertFrontendConfig(list = [], activeEntry = {}) {
   const normalized = (Array.isArray(list) ? list : [])
     .map(sanitizeFrontendConfigEntry)
-    .filter((item) => item.frontendId || item.frontendKey);
+    .filter((item) => Boolean(item.frontendId));
 
   const next = sanitizeFrontendConfigEntry(activeEntry);
-  if (!next.frontendId && !next.frontendKey) return normalized;
+  if (!next.frontendId) return normalized;
 
-  const matchIdx = normalized.findIndex((item) => {
-    if (next.frontendId && item.frontendId) {
-      return String(item.frontendId) === String(next.frontendId);
-    }
-    return next.frontendKey && item.frontendKey === next.frontendKey;
-  });
-
+  const matchIdx = normalized.findIndex(
+    (item) => String(item.frontendId) === String(next.frontendId)
+  );
   if (matchIdx >= 0) {
     normalized[matchIdx] = { ...normalized[matchIdx], ...next };
   } else {
     normalized.push(next);
   }
   return normalized;
+}
+
+async function hydrateFrontendRefs(setting) {
+  if (!setting || typeof setting !== 'object') return setting;
+  const idSet = new Set();
+  const addId = (val) => {
+    const valid = toValidObjectId(val);
+    if (valid) idSet.add(String(valid));
+  };
+
+  addId(setting.selectedFrontendId);
+  addId(setting.themeColors?.frontendId);
+  if (Array.isArray(setting.frontendConfigs)) {
+    setting.frontendConfigs.forEach((cfg) => addId(cfg?.frontendId));
+  }
+
+  if (idSet.size === 0) return setting;
+
+  try {
+    const docs = await Frontend.find({
+      _id: { $in: Array.from(idSet).map((id) => new mongoose.Types.ObjectId(id)) },
+    })
+      .select('_id key name')
+      .lean();
+    const byId = new Map(docs.map((d) => [String(d._id), d]));
+
+    if (setting.selectedFrontendId) {
+      const ref = byId.get(String(toValidObjectId(setting.selectedFrontendId)));
+      if (ref) setting.selectedFrontendId = ref;
+    }
+    if (setting.themeColors?.frontendId) {
+      const ref = byId.get(String(toValidObjectId(setting.themeColors.frontendId)));
+      if (ref) setting.themeColors.frontendId = ref;
+    }
+    if (Array.isArray(setting.frontendConfigs)) {
+      setting.frontendConfigs = setting.frontendConfigs.map((cfg) => {
+        const ref = byId.get(String(toValidObjectId(cfg?.frontendId)));
+        return ref ? { ...cfg, frontendId: ref } : cfg;
+      });
+    }
+  } catch {
+    // Master Frontend lookup is optional
+  }
+
+  return setting;
 }
 
 const DEFAULT_BRAND_VISION = {
@@ -491,6 +511,7 @@ class SettingService {
       } catch (_) { }
     }
 
+    await hydrateFrontendRefs(setting);
     return sanitizeSettingsResponse(setting);
   }
 
@@ -504,13 +525,13 @@ class SettingService {
     ]);
 
     const setting = settingRes.status === 'fulfilled' && settingRes.value ? settingRes.value : {};
+    await hydrateFrontendRefs(setting);
     const announcement = announcementRes.status === 'fulfilled' && announcementRes.value
       ? announcementRes.value
       : null;
 
     return {
       ...setting,
-      selectedFrontend: setting.selectedFrontend || 'frontend-a',
       seasonalEffect: {
         enabled: setting.seasonalEffect?.enabled === true,
         type: setting.seasonalEffect?.type || 'snow',
@@ -580,9 +601,12 @@ class SettingService {
 
     let settings = await Setting.findOne({ 'meta.deletedAt': null });
 
+    if (data && typeof data === 'object') {
+      delete data.selectedFrontend;
+    }
+
     const hasThemePayload = Boolean(
       data?.themeColors ||
-      data?.selectedFrontend ||
       data?.selectedFrontendId !== undefined ||
       Array.isArray(data?.frontendConfigs)
     );
@@ -592,39 +616,26 @@ class SettingService {
         ? settings.themeColors.toObject()
         : (settings?.themeColors || {});
 
-      const requestedFrontendId =
+      const activeFrontendId = toValidObjectId(
         data.themeColors?.frontendId ??
         data.selectedFrontendId ??
         existingThemeColors.frontendId ??
-        settings?.selectedFrontendId;
-      const requestedFrontendKey =
-        data.themeColors?.frontendKey ??
-        data.selectedFrontend ??
-        existingThemeColors.frontendKey ??
-        settings?.selectedFrontend ??
-        'frontend-a';
+        settings?.selectedFrontendId
+      );
 
-      const { frontendId: resolvedFrontendId, frontendKey: resolvedKey } = await resolveFrontendMeta({
-        frontendId: requestedFrontendId,
-        frontendKey: requestedFrontendKey,
-      });
-
-      const finalFrontendKey = resolvedKey || String(requestedFrontendKey || 'frontend-a').trim().toLowerCase();
-      data.selectedFrontend = finalFrontendKey;
-      data.selectedFrontendId = resolvedFrontendId;
+      data.selectedFrontendId = activeFrontendId;
 
       if (data.themeColors && typeof data.themeColors === 'object') {
         data.themeColors = {
           ...existingThemeColors,
           ...pickThemeColorValues(data.themeColors),
-          frontendId: resolvedFrontendId,
-          frontendKey: finalFrontendKey,
+          frontendId: activeFrontendId,
         };
-      } else if (resolvedFrontendId || finalFrontendKey) {
+        delete data.themeColors.frontendKey;
+      } else if (activeFrontendId) {
         data.themeColors = {
           ...existingThemeColors,
-          frontendId: resolvedFrontendId,
-          frontendKey: finalFrontendKey,
+          frontendId: activeFrontendId,
         };
       }
 
@@ -634,8 +645,7 @@ class SettingService {
 
       data.frontendConfigs = upsertFrontendConfig(incomingConfigs, {
         ...data.themeColors,
-        frontendId: resolvedFrontendId,
-        frontendKey: finalFrontendKey,
+        frontendId: activeFrontendId,
       });
     }
 
@@ -710,6 +720,8 @@ class SettingService {
     const updated = await Setting.findById(settings._id)
       .populate('currentThemeId', 'name code status description')
       .lean();
+
+    await hydrateFrontendRefs(updated);
 
     if (hadThirdPartyUpdate) {
       invalidateTenantCredentialsCache();

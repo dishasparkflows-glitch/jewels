@@ -1,6 +1,5 @@
 const mongoose = require('mongoose');
 const Module = require('./module.model');
-const Frontend = require('../frontend/frontend.model');
 const { SYSTEM_MODULES } = require('../tenant/tenant.modules');
 const ApiError = require('../../utils/ApiError');
 const { escapeRegex } = require('../../utils/string');
@@ -184,31 +183,39 @@ class ModuleService {
       await col.createIndex({ slug: 1 }, { unique: true }).catch(() => {});
       await col.createIndex({ status: 1 }).catch(() => {});
 
-      // Sync tenant's selectedFrontend into their database's settings collection
-      if (tenant.selectedFrontend || tenant.selectedFrontendKey) {
-        let frontendKey = tenant.selectedFrontendKey || tenant.selectedFrontend?.key || '';
-        if (!frontendKey && tenant.selectedFrontend) {
-          if (mongoose.Types.ObjectId.isValid(String(tenant.selectedFrontend))) {
-            const frontendDoc = await Frontend.findById(tenant.selectedFrontend).select('key').lean();
-            frontendKey = frontendDoc?.key || 'frontend-a';
-          } else {
-            frontendKey = String(tenant.selectedFrontend).trim();
-          }
-        }
-        frontendKey = frontendKey || 'frontend-a';
+      // Sync tenant's selectedFrontendId & currentThemeId into their database's settings collection
+      if (tenant.selectedFrontend || tenant.themeId !== undefined) {
+        const frontendObjId =
+          tenant.selectedFrontend &&
+          mongoose.Types.ObjectId.isValid(String(tenant.selectedFrontend?._id || tenant.selectedFrontend))
+            ? new mongoose.Types.ObjectId(String(tenant.selectedFrontend?._id || tenant.selectedFrontend))
+            : null;
+        const themeObjId =
+          tenant.themeId &&
+          mongoose.Types.ObjectId.isValid(String(tenant.themeId?._id || tenant.themeId))
+            ? new mongoose.Types.ObjectId(String(tenant.themeId?._id || tenant.themeId))
+            : null;
 
-        const settingsCol = tenantConn.db.collection('settings');
-        const existingSetting = await settingsCol.findOne({ 'meta.deletedAt': null });
-        if (existingSetting) {
-          await settingsCol.updateOne(
-            { _id: existingSetting._id },
-            { $set: { selectedFrontend: frontendKey, ...(tenantObjId ? { tenantId: tenantObjId } : {}) } }
-          );
-        } else {
-          await settingsCol.insertOne({
-            selectedFrontend: frontendKey,
-            ...(tenantObjId ? { tenantId: tenantObjId } : {}),
-          });
+        const settingsSet = {
+          ...(frontendObjId ? { selectedFrontendId: frontendObjId } : {}),
+          ...(tenant.themeId !== undefined ? { currentThemeId: themeObjId } : {}),
+          ...(tenantObjId ? { tenantId: tenantObjId } : {}),
+        };
+
+        if (Object.keys(settingsSet).length > 0) {
+          const settingsCol = tenantConn.db.collection('settings');
+          const existingSetting = await settingsCol.findOne({ 'meta.deletedAt': null });
+          if (existingSetting) {
+            await settingsCol.updateOne(
+              { _id: existingSetting._id },
+              {
+                $set: settingsSet,
+                $unset: { selectedFrontend: '' },
+              }
+            );
+          } else {
+            await settingsCol.insertOne(settingsSet);
+          }
         }
         await tenantConn.db
           .collection('website_theme_settings')

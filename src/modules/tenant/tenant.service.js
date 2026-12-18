@@ -186,6 +186,10 @@ class TenantService {
     const allowedModules = this.normalizeModules(data.allowedModules);
     const frontendDoc = await frontendService.resolveFrontend(data.selectedFrontend);
     const selectedFrontend = frontendDoc?._id || null;
+    const themeId =
+      data.themeId && mongoose.Types.ObjectId.isValid(String(data.themeId))
+        ? new mongoose.Types.ObjectId(String(data.themeId))
+        : null;
     const status = data.status === 'inactive' ? 'inactive' : 'active';
 
     const newTenantId = new mongoose.Types.ObjectId();
@@ -197,6 +201,7 @@ class TenantService {
       allowedModules,
       selectedFrontend,
       selectedFrontendKey: frontendDoc?.key || 'frontend-a',
+      themeId,
       status,
     });
     if (syncResult?.error) {
@@ -224,6 +229,7 @@ class TenantService {
       websiteUrl,
       allowedModules,
       selectedFrontend,
+      themeId,
       status,
     });
 
@@ -400,6 +406,13 @@ class TenantService {
       const frontendDoc = await frontendService.resolveFrontend(data.selectedFrontend);
       updatePayload.selectedFrontend = frontendDoc?._id || null;
       selectedFrontendKey = frontendDoc?.key || 'frontend-a';
+    }
+
+    if (data.themeId !== undefined) {
+      updatePayload.themeId =
+        data.themeId && mongoose.Types.ObjectId.isValid(String(data.themeId))
+          ? new mongoose.Types.ObjectId(String(data.themeId))
+          : null;
     }
 
     if (data.status !== undefined) {

@@ -29,6 +29,11 @@ const tenantSchema = new mongoose.Schema(
       ref: 'Frontend',
       default: null,
     },
+    themeId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Theme',
+      default: null,
+    },
     status: {
       type: String,
       enum: ['active', 'inactive'],

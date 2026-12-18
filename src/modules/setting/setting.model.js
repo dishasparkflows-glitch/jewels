@@ -156,7 +156,7 @@ const settingSchema = new mongoose.Schema(
       },
     },
 
-    // Active Storefront Frontend Template (e.g. 'frontend-a', 'frontend-b', 'frontend-c')
+    // Active Storefront Frontend Template (e.g. 'frontend-a', 'frontend-c')
     selectedFrontend: {
       type: String,
       trim: true,
@@ -293,21 +293,11 @@ const settingSchema = new mongoose.Schema(
         type: Boolean,
         default: true,
       },
-    },
-
-    // Featured In Publication Logos Visibility Settings
-    featuredIn: {
-      _id: false,
-      showOnStorefront: {
+      showFeaturedIn: {
         type: Boolean,
         default: true,
       },
-    },
-
-    // Happy Clients Photo Gallery Visibility Settings
-    happyClients: {
-      _id: false,
-      showOnStorefront: {
+      showHappyClients: {
         type: Boolean,
         default: true,
       },

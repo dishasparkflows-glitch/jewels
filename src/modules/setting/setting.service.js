@@ -451,12 +451,8 @@ class SettingService {
         showStoreLocator: setting.featureFlags?.showStoreLocator !== false,
         enableRegistrationOtp: setting.featureFlags?.enableRegistrationOtp !== false,
         enableOrderOtp: setting.featureFlags?.enableOrderOtp !== false,
-      },
-      featuredIn: {
-        showOnStorefront: setting.featuredIn?.showOnStorefront !== false,
-      },
-      happyClients: {
-        showOnStorefront: setting.happyClients?.showOnStorefront !== false,
+        showFeaturedIn: setting.featureFlags?.showFeaturedIn !== false,
+        showHappyClients: setting.featureFlags?.showHappyClients !== false,
       },
       brandVision: normalizeBrandVision(setting.brandVision || {}),
       topAnnouncement: {

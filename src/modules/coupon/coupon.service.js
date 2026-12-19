@@ -142,23 +142,37 @@ class CouponService {
 
     const items = await Coupon.find(filter)
       .select('_id categoryId menuItemIds coupon.code coupon.description discount.type discount.value discount.minimumOrderAmount')
+      .populate('categoryId', 'name slug')
+      .populate('menuItemIds', 'title')
       .sort({ 'discount.value': -1, 'coupon.code': 1 })
       .lean();
 
-    return items.map((item) => ({
-      _id: item._id,
-      categoryId: item.categoryId || null,
-      menuItemIds: Array.isArray(item.menuItemIds) ? item.menuItemIds : [],
-      coupon: {
-        code: item.coupon?.code || '',
-        description: item.coupon?.description || '',
-      },
-      discount: {
-        type: item.discount?.type || 'Percentage',
-        value: Number(item.discount?.value ?? 0),
-        minimumOrderAmount: Number(item.discount?.minimumOrderAmount ?? 0),
-      },
-    }));
+    return items.map((item) => {
+      const catObj = item.categoryId && typeof item.categoryId === 'object' ? item.categoryId : null;
+      const categoryId = catObj?._id || item.categoryId || null;
+      const menuList = Array.isArray(item.menuItemIds) ? item.menuItemIds : [];
+      const menuItemIds = menuList.map((m) => m?._id || m).filter(Boolean);
+      const menuItemNames = menuList
+        .map((m) => (typeof m === 'object' ? m?.title : ''))
+        .filter(Boolean);
+
+      return {
+        _id: item._id,
+        categoryId,
+        categoryName: catObj?.name || '',
+        menuItemIds,
+        menuItemNames,
+        coupon: {
+          code: item.coupon?.code || '',
+          description: item.coupon?.description || '',
+        },
+        discount: {
+          type: item.discount?.type || 'Percentage',
+          value: Number(item.discount?.value ?? 0),
+          minimumOrderAmount: Number(item.discount?.minimumOrderAmount ?? 0),
+        },
+      };
+    });
   }
 
   // ------------------------------- validate coupon ----------------------------
@@ -169,7 +183,10 @@ class CouponService {
 
     const coupon = await Coupon.findOne({
       'coupon.code': code.trim().toUpperCase(),
-    });
+      'meta.deletedAt': null,
+    })
+      .populate('categoryId', 'name slug')
+      .populate('menuItemIds', 'title');
 
     if (!coupon) {
       throw new ApiError(404, 'Invalid coupon code');
@@ -195,18 +212,33 @@ class CouponService {
     }
 
     const cartItems = Array.isArray(items) ? items : [];
-    const targetCategoryId = coupon.categoryId ? String(coupon.categoryId) : '';
-    const targetMenuItemIds = Array.isArray(coupon.menuItemIds)
-      ? coupon.menuItemIds.map((id) => String(id)).filter(Boolean)
-      : [];
+    const categoryObj = coupon.categoryId && typeof coupon.categoryId === 'object' ? coupon.categoryId : null;
+    const targetCategoryId = categoryObj?._id
+      ? String(categoryObj._id)
+      : (coupon.categoryId ? String(coupon.categoryId) : '');
+    const categoryName = categoryObj?.name || '';
+    const rawMenuList = Array.isArray(coupon.menuItemIds) ? coupon.menuItemIds : [];
+    const targetMenuItemIds = rawMenuList
+      .map((m) => String(m?._id || m))
+      .filter(Boolean);
+    const menuItemNames = rawMenuList
+      .map((m) => (typeof m === 'object' ? m?.title : ''))
+      .filter(Boolean);
+    const scopeLabel = [categoryName, ...menuItemNames].filter(Boolean).join(' · ');
     const hasScopeRestriction = Boolean(targetCategoryId || targetMenuItemIds.length > 0);
 
     if (hasScopeRestriction && cartItems.length === 0) {
-      throw new ApiError(400, 'This coupon is restricted to specific categories or menu items');
+      throw new ApiError(
+        400,
+        scopeLabel
+          ? `This coupon is only valid on ${scopeLabel} items`
+          : 'This coupon is restricted to specific categories or menu items'
+      );
     }
 
     let totalAmount = roundCurrency(cartAmount);
     let eligibleAmount = totalAmount;
+    let eligibleProductIds = null;
 
     if (cartItems.length > 0) {
       const itemProductIds = cartItems.map(extractCartItemProductId);
@@ -267,9 +299,17 @@ class CouponService {
         });
 
         if (matchedEntries.length === 0) {
-          throw new ApiError(400, 'This coupon does not apply to the items in your bag');
+          throw new ApiError(
+            400,
+            scopeLabel
+              ? `This coupon applies only to ${scopeLabel} products in your bag`
+              : 'This coupon does not apply to the items in your bag'
+          );
         }
 
+        eligibleProductIds = [
+          ...new Set(matchedEntries.map((entry) => String(entry.prod._id))),
+        ];
         eligibleAmount = roundCurrency(
           matchedEntries.reduce((sum, entry) => sum + entry.lineTotal, 0)
         );
@@ -284,7 +324,7 @@ class CouponService {
       throw new ApiError(
         400,
         hasScopeRestriction
-          ? `Minimum order amount of ₹${minOrder} on eligible items required for this coupon`
+          ? `Minimum order amount of ₹${minOrder} on ${scopeLabel || 'eligible'} items required for this coupon`
           : `Minimum order amount of ₹${minOrder} required for this coupon`
       );
     }
@@ -299,13 +339,19 @@ class CouponService {
     }
 
     discountAmount = Math.round(discountAmount * 100) / 100;
-    const finalAmount = Math.max(0, totalAmount - discountAmount);
+    const finalAmount = Math.max(0, roundCurrency(totalAmount - discountAmount));
 
     return {
       isValid: true,
       couponId: coupon._id,
       coupon: coupon.coupon,
       discount: coupon.discount,
+      categoryId: targetCategoryId || null,
+      categoryName,
+      menuItemIds: targetMenuItemIds,
+      menuItemNames,
+      isScoped: hasScopeRestriction,
+      eligibleProductIds,
       eligibleAmount: baseAmount,
       discountAmount,
       finalAmount,

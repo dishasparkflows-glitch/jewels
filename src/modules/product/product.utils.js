@@ -1316,6 +1316,9 @@ const formatStorefrontProductDetail = (p, options = {}) => {
     isOrnate: Boolean(p.isOrnate),
     diamondPresent,
     categoryIds,
+    menuItemIds: (Array.isArray(p.menuItemIds) ? p.menuItemIds : [])
+      .map((mId) => String(mId?._id || mId))
+      .filter(Boolean),
     metalPurityIds: effectiveMetalPurityIds,
     colorImages,
     sizes: Array.isArray(p.sizeIds) && p.sizeIds.length > 0 && typeof p.sizeIds[0] === 'object'

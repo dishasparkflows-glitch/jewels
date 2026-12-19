@@ -14,7 +14,7 @@ const {
 const cartPopulateOptions = [
   {
     path: 'items.refId',
-    select: 'basicInfo.title basicInfo.slug basicInfo.sku pricing price rate specifications stoneConfigType variants sideDiamondRows colorStoneRows sizeIds metalPurityIds metalColorIds colorImages.images.url ornate images.url image.url categoryIds productType isOrnate carat colorId clarityId shapeId typeId',
+    select: 'basicInfo.title basicInfo.slug basicInfo.sku pricing price rate specifications stoneConfigType variants sideDiamondRows colorStoneRows sizeIds metalPurityIds metalColorIds colorImages.images.url ornate images.url image.url categoryIds menuItemIds productType isOrnate carat colorId clarityId shapeId typeId',
     populate: getPricingPopulateOptions(),
   },
 ];
@@ -69,6 +69,12 @@ class CartService {
         doc?.image;
       const image = typeof firstImg === 'string' ? firstImg : firstImg?.url || '';
       const category = doc?.categoryIds?.[0]?.name || '';
+      const categoryIds = (Array.isArray(doc?.categoryIds) ? doc.categoryIds : [])
+        .map((cat) => String(cat?._id || cat))
+        .filter(Boolean);
+      const menuItemIds = (Array.isArray(doc?.menuItemIds) ? doc.menuItemIds : [])
+        .map((mId) => String(mId?._id || mId))
+        .filter(Boolean);
       const originalPrice = doc?.pricing?.mrp || null;
 
       const sa = item.selectedAttributes;
@@ -132,6 +138,8 @@ class CartService {
         originalPrice,
         image,
         category,
+        categoryIds,
+        menuItemIds,
         quantity: qty,
         selectedMetal,
         selectedSize: sizeVal || '',

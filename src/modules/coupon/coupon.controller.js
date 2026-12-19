@@ -22,7 +22,7 @@ class CouponController {
 
   // ------------------------------- get coupon lookup ----------------------------
   getLookup = catchAsync(async (req, res) => {
-    const cacheKey = `coupons:lookup:${Object.keys(req.query || {}).length ? JSON.stringify(req.query) : 'all'}`;
+    const cacheKey = `coupons:lookup:v2:${Object.keys(req.query || {}).length ? JSON.stringify(req.query) : 'all'}`;
     const items = await redisClient.getOrSet(cacheKey, CACHE_TTL, () => couponService.getLookup(req.query));
     ApiResponse.success(res, items, 'Coupon lookup list retrieved');
   });
